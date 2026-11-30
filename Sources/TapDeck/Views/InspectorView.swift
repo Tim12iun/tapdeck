@@ -6,10 +6,10 @@ struct InspectorView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Space.xl) {
+            VStack(alignment: .leading, spacing: Space.s) {
                 if app.settings.mode == .fx {
                     fxSection(title: "Finger 1", first: 0)
-                    fxSection(title: "Finger 2", first: 3)
+                    fxSection(title: "Finger 2", first: 3, expanded: false)
                     fxOptionsSection
                     outputSection
                     inputSection
@@ -23,7 +23,7 @@ struct InspectorView: View {
                     inputSection
                 }
             }
-            .padding(Space.l)
+            .padding(Space.m)
         }
         .background(Theme.surface)
         .disabled(app.armed)
@@ -93,7 +93,7 @@ struct InspectorView: View {
     // MARK: Layout
 
     private var layoutSection: some View {
-        InspectorSection(title: "Layout") {
+        InspectorSection(title: "Layout", expandedByDefault: false) {
             InspectorRow(label: "Zeilen") {
                 HStack(spacing: Space.xs) {
                     StepButton(symbol: "minus") { app.resize(rows: app.layout.rows - 1, cols: app.layout.cols) }
@@ -130,7 +130,7 @@ struct InspectorView: View {
     // MARK: Velocity
 
     private var velocitySection: some View {
-        InspectorSection(title: "Anschlag") {
+        InspectorSection(title: "Anschlag", expandedByDefault: false) {
             Toggle("Anschlagstärke messen", isOn: app.velocityBinding(\.dynamic))
                 .toggleStyle(.switch)
                 .font(TextStyle.body)
@@ -180,7 +180,7 @@ struct InspectorView: View {
     // MARK: Haptics
 
     private var hapticSection: some View {
-        InspectorSection(title: "Haptik") {
+        InspectorSection(title: "Haptik", expandedByDefault: false) {
             InspectorRow(label: "Tick") {
                 HStack(spacing: Space.xs) {
                     Picker("Tick", selection: $app.settings.haptics) {
@@ -211,6 +211,9 @@ struct InspectorView: View {
                               display: String(format: "%.0f %%", app.settings.hapticThreshold * 100))
                 }
             }
+            Text(app.hapticSummary)
+                .font(TextStyle.caption)
+                .foregroundColor(Theme.textTertiary)
             Toggle("Systemklick im Spielmodus stumm", isOn: $app.settings.muteSystemClicks)
                 .toggleStyle(.switch)
                 .font(TextStyle.body)
@@ -230,7 +233,7 @@ struct InspectorView: View {
     // MARK: Output
 
     private var outputSection: some View {
-        InspectorSection(title: "Ausgabe") {
+        InspectorSection(title: "Ausgabe", expandedByDefault: false) {
             InspectorRow(label: "MIDI-Kanal") {
                 HStack(spacing: Space.xs) {
                     StepButton(symbol: "minus") { app.settings.channel = max(1, app.settings.channel - 1) }
@@ -250,7 +253,7 @@ struct InspectorView: View {
     // MARK: Input
 
     private var inputSection: some View {
-        InspectorSection(title: "Eingabegerät") {
+        InspectorSection(title: "Eingabegerät", expandedByDefault: false) {
             Picker("Eingabegerät", selection: $app.settings.inputDevice) {
                 ForEach(InputDevice.allCases) { device in
                     Text(device.title).tag(device)
@@ -289,7 +292,7 @@ struct InspectorView: View {
     // MARK: Capture
 
     private var captureSection: some View {
-        InspectorSection(title: "Capture") {
+        InspectorSection(title: "Capture", expandedByDefault: false) {
             SliderRow(label: "Phrase endet nach Pause von", value: $app.settings.pauseSeconds, range: 2...12,
                       display: String(format: "%.0f s", app.settings.pauseSeconds))
         }
@@ -297,8 +300,8 @@ struct InspectorView: View {
 
     // MARK: Modulation
 
-    private func fxSection(title: String, first: Int) -> some View {
-        InspectorSection(title: title) {
+    private func fxSection(title: String, first: Int, expanded: Bool = true) -> some View {
+        InspectorSection(title: title, expandedByDefault: expanded) {
             FXSourceRow(source: first, label: "X")
             FXSourceRow(source: first + 1, label: "Y")
             FXSourceRow(source: first + 2, label: "Druck")
@@ -306,7 +309,7 @@ struct InspectorView: View {
     }
 
     private var fxOptionsSection: some View {
-        InspectorSection(title: "Verhalten") {
+        InspectorSection(title: "Verhalten", expandedByDefault: false) {
             Toggle("X und Y beim Loslassen halten", isOn: $app.settings.fx.hold)
                 .toggleStyle(.switch)
                 .font(TextStyle.body)
@@ -326,18 +329,46 @@ struct InspectorView: View {
 
 // MARK: - Building blocks
 
+/// A group of settings that folds away. Whether it is open is remembered per group.
 struct InspectorSection<Content: View>: View {
-    var title: String
-    @ViewBuilder var content: () -> Content
+    private let title: String
+    private let content: () -> Content
+    @AppStorage private var expanded: Bool
+
+    init(title: String, expandedByDefault: Bool = true, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+        _expanded = AppStorage(wrappedValue: expandedByDefault, "inspector.open.\(title)")
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.m) {
-            Text(title.uppercased())
-                .font(TextStyle.section)
-                .kerning(0.6)
-                .foregroundColor(Theme.textTertiary)
-            content()
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: { expanded.toggle() }) {
+                HStack {
+                    Text(title)
+                        .font(TextStyle.label)
+                        .foregroundColor(Theme.textPrimary)
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(Theme.textTertiary)
+                }
+                .padding(.horizontal, Space.m)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                VStack(alignment: .leading, spacing: Space.m) {
+                    content()
+                }
+                .padding(.horizontal, Space.m)
+                .padding(.bottom, Space.m)
+            }
         }
+        .background(RoundedRectangle(cornerRadius: Radius.m).fill(Theme.background.opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).stroke(Theme.stroke, lineWidth: 1))
     }
 }
 

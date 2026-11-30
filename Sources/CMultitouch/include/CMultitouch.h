@@ -34,4 +34,7 @@ int32_t TDHapticActuate(int32_t device, int32_t pattern);
 /// Returns the number of trackpads that accepted the change, 0 when the system offers no way to do it.
 int32_t TDHapticSetSystemClicks(int32_t enabled);
 
+/// Number of haptic motors that could be opened.
+int32_t TDHapticActuatorCount(void);
+
 #endif

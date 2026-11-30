@@ -260,10 +260,39 @@ final class AppState: ObservableObject {
     // MARK: - Haptics
 
     func testHaptic() {
-        let pattern = settings.haptics.pattern(velocity: 100) ?? 3
-        if !engine.testHaptic(pattern: pattern) {
-            showToast("Dieses Trackpad hat keine ansteuerbare Haptik")
+        engine.tick(settings.haptics.pattern(velocity: 100) ?? 3)
+        if engine.actuatorCount == 0 {
+            showToast("Kein Haptik-Motor direkt ansteuerbar, nutze den Systemweg")
         }
+    }
+
+    var hapticSummary: String {
+        let count = engine.actuatorCount
+        if count == 0 { return "Haptik-Motor: nicht direkt ansteuerbar, Systemweg aktiv" }
+        return count == 1 ? "Haptik-Motor: 1 gefunden" : "Haptik-Motor: \(count) gefunden"
+    }
+
+    /// Everything needed to tell from a distance why something does not work.
+    func diagnostics(version: String) -> String {
+        let os = ProcessInfo.processInfo.operatingSystemVersionString
+        return [
+            "TapDeck \(version)",
+            "macOS \(os)",
+            "MIDI-Port: \(midiAvailable ? "aktiv" : "nicht verfügbar")",
+            "Trackpads: \(deviceSummary)",
+            "Berührung empfangen: \(sensorSeen ? "ja" : "nein")",
+            String(format: "Sensor zuletzt: Fläche %.2f, Druck %.0f", rawSize, rawPressure),
+            hapticSummary,
+            "Eingabegerät: \(settings.inputDevice.title)",
+            "Zeiger: \(settings.pointerMode.title)",
+            "Haptik: \(settings.haptics.title), \(settings.hapticTrigger.title)",
+        ].joined(separator: "\n")
+    }
+
+    func copyDiagnostics(version: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(diagnostics(version: version), forType: .string)
+        showToast("Diagnose kopiert")
     }
 
     // MARK: - Input device

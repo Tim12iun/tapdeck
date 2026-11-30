@@ -165,6 +165,22 @@ struct SetupGuide: View {
 
             Divider().overlay(Theme.stroke)
 
+            VStack(alignment: .leading, spacing: Space.s) {
+                Text("DIAGNOSE")
+                    .font(TextStyle.section)
+                    .kerning(0.6)
+                    .foregroundColor(Theme.textTertiary)
+                Text(app.diagnostics(version: updater.currentVersion))
+                    .font(TextStyle.caption)
+                    .foregroundColor(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Button("Diagnose kopieren") { app.copyDiagnostics(version: updater.currentVersion) }
+                    .buttonStyle(DeckButtonStyle())
+            }
+
+            Divider().overlay(Theme.stroke)
+
             HStack(spacing: Space.s) {
                 Text(updateText)
                     .font(TextStyle.caption)

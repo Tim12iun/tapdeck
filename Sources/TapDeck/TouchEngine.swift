@@ -1,3 +1,4 @@
+import AppKit
 import CMultitouch
 import Foundation
 import QuartzCore
@@ -180,16 +181,16 @@ final class TouchEngine {
         TDHapticSetSystemClicks(enabled ? 1 : 0) > 0
     }
 
-    /// Fires the haptic motor of every trackpad once. Returns false when none responded.
-    func testHaptic(pattern: Int32) -> Bool {
-        lock.lock()
-        let count = deviceCount
-        lock.unlock()
-        var worked = false
-        for i in 0..<count where TDHapticActuate(Int32(i), pattern) == 0 {
-            worked = true
+    /// Number of haptic motors TapDeck can drive directly.
+    var actuatorCount: Int { Int(TDHapticActuatorCount()) }
+
+    /// Gives one haptic tick. Uses the direct route when a motor could be opened, otherwise the
+    /// system's public haptics, which only respond while a finger rests on the trackpad.
+    func tick(_ pattern: Int32) {
+        if TDHapticActuate(0, pattern) == 0 { return }
+        DispatchQueue.main.async {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
         }
-        return worked
     }
 
     // MARK: - Modulation mode
@@ -269,7 +270,7 @@ final class TouchEngine {
         lastVelocity = a.velocity
         midi.noteOn(a.note, velocity: a.velocity, channel: a.channel)
         if config.hapticTrigger == .hit, let pattern = config.haptics.pattern(velocity: a.velocity) {
-            _ = TDHapticActuate(Int32(device), pattern)
+            tick(pattern)
         }
         if let phrase = capture.noteOn(note: a.note, velocity: a.velocity, time: now) {
             finished.append(phrase)
@@ -343,7 +344,7 @@ final class TouchEngine {
                     if !a.pressureTicked && level >= config.hapticThreshold {
                         a.pressureTicked = true
                         if let pattern = config.haptics.pattern(velocity: a.velocity) {
-                            _ = TDHapticActuate(Int32(device), pattern)
+                            tick(pattern)
                         }
                     } else if a.pressureTicked && level < config.hapticThreshold * 0.6 {
                         a.pressureTicked = false
@@ -380,7 +381,7 @@ final class TouchEngine {
             midi.noteOff(a.note, channel: a.channel)
             capture.noteOff(note: a.note, time: now)
             if config.hapticTrigger == .release, let pattern = config.haptics.pattern(velocity: a.velocity) {
-                _ = TDHapticActuate(Int32(device), pattern)
+                tick(pattern)
             }
         }
 

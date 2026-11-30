@@ -10,7 +10,7 @@ let package = Package(
         .target(
             name: "CMultitouch",
             path: "Sources/CMultitouch",
-            linkerSettings: [.linkedFramework("CoreFoundation")]
+            linkerSettings: [.linkedFramework("CoreFoundation"), .linkedFramework("IOKit")]
         ),
         .executableTarget(
             name: "TapDeck",

@@ -1,5 +1,6 @@
 #include "CMultitouch.h"
 #include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
 #include <dlfcn.h>
 #include <stdbool.h>
 
@@ -45,6 +46,7 @@ static int (*sActuatorActuate)(CFTypeRef, int32_t, uint32_t, float, float);
 static int (*sActuatorSetSystem)(CFTypeRef, bool);
 static int (*sActuatorSetFirmware)(CFTypeRef, bool);
 static CFTypeRef sActuators[TD_MAX_DEVICES];
+static int32_t sActuatorCount = 0;
 
 static CFArrayRef sDeviceList = NULL;
 static MTDeviceRef sDevices[TD_MAX_DEVICES];
@@ -76,6 +78,50 @@ static int frameCallback(MTDeviceRef device, MTTouch *data, int n, double timest
     }
     cb(out, (int32_t)count, dev, sContext);
     return 0;
+}
+
+static void addActuator(uint64_t deviceID) {
+    if (deviceID == 0 || sActuatorCount >= TD_MAX_DEVICES) return;
+    CFTypeRef actuator = sActuatorCreate(deviceID);
+    if (!actuator) return;
+    if (sActuatorOpen(actuator) == 0) {
+        sActuators[sActuatorCount++] = actuator;
+    } else {
+        CFRelease(actuator);
+    }
+}
+
+/// Opens the haptic motor of every trackpad that has one.
+static void openActuators(void) {
+    sActuatorCount = 0;
+    if (!sActuatorCreate || !sActuatorOpen || !sActuatorActuate) return;
+
+    // The IO registry lists every multitouch device with the ID the actuator API expects.
+    io_iterator_t iterator = 0;
+    if (IOServiceGetMatchingServices(0, IOServiceMatching("AppleMultitouchDevice"), &iterator) == KERN_SUCCESS) {
+        io_object_t service;
+        while ((service = IOIteratorNext(iterator)) != 0) {
+            CFTypeRef value = IORegistryEntryCreateCFProperty(service, CFSTR("Multitouch ID"), kCFAllocatorDefault, 0);
+            if (value) {
+                uint64_t deviceID = 0;
+                if (CFGetTypeID(value) == CFNumberGetTypeID()
+                    && CFNumberGetValue((CFNumberRef)value, kCFNumberSInt64Type, &deviceID)) {
+                    addActuator(deviceID);
+                }
+                CFRelease(value);
+            }
+            IOObjectRelease(service);
+        }
+        IOObjectRelease(iterator);
+    }
+
+    // Fallback: ask the multitouch devices themselves.
+    if (sActuatorCount == 0 && sGetDeviceID) {
+        for (int32_t i = 0; i < sDeviceCount; i++) {
+            uint64_t deviceID = 0;
+            if (sGetDeviceID(sDevices[i], &deviceID) == 0) addActuator(deviceID);
+        }
+    }
 }
 
 int32_t TDMultitouchStart(TDFrameCallback callback, void *context) {
@@ -111,23 +157,11 @@ int32_t TDMultitouchStart(TDFrameCallback callback, void *context) {
     for (CFIndex i = 0; i < n && sDeviceCount < TD_MAX_DEVICES; i++) {
         MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(list, i);
         if (!device) continue;
-        // Haptic motor of this trackpad, if it has one.
-        sActuators[sDeviceCount] = NULL;
-        if (sGetDeviceID && sActuatorCreate && sActuatorOpen && sActuatorActuate) {
-            uint64_t deviceID = 0;
-            if (sGetDeviceID(device, &deviceID) == 0 && deviceID != 0) {
-                CFTypeRef actuator = sActuatorCreate(deviceID);
-                if (actuator && sActuatorOpen(actuator) == 0) {
-                    sActuators[sDeviceCount] = actuator;
-                } else if (actuator) {
-                    CFRelease(actuator);
-                }
-            }
-        }
         sDevices[sDeviceCount++] = device;
         sRegister(device, frameCallback);
         sDeviceStart(device, 0);
     }
+    openActuators();
     return sDeviceCount;
 }
 
@@ -136,14 +170,15 @@ void TDMultitouchStop(void) {
     for (int32_t i = 0; i < sDeviceCount; i++) {
         if (sUnregister) sUnregister(sDevices[i], frameCallback);
         if (sDeviceStop) sDeviceStop(sDevices[i]);
-        if (sActuators[i]) {
-            if (sActuatorSetSystem) sActuatorSetSystem(sActuators[i], true);
-            if (sActuatorSetFirmware) sActuatorSetFirmware(sActuators[i], true);
-            if (sActuatorClose) sActuatorClose(sActuators[i]);
-            CFRelease(sActuators[i]);
-            sActuators[i] = NULL;
-        }
     }
+    for (int32_t i = 0; i < sActuatorCount; i++) {
+        if (sActuatorSetSystem) sActuatorSetSystem(sActuators[i], true);
+        if (sActuatorSetFirmware) sActuatorSetFirmware(sActuators[i], true);
+        if (sActuatorClose) sActuatorClose(sActuators[i]);
+        CFRelease(sActuators[i]);
+        sActuators[i] = NULL;
+    }
+    sActuatorCount = 0;
     sCallback = NULL;
     sContext = NULL;
     sDeviceCount = 0;
@@ -157,18 +192,26 @@ int32_t TDMultitouchDeviceIsBuiltIn(int32_t device) {
 }
 
 int32_t TDHapticActuate(int32_t device, int32_t pattern) {
-    if (device < 0 || device >= sDeviceCount || !sActuators[device] || !sActuatorActuate) return -1;
-    return sActuatorActuate(sActuators[device], pattern, 0, 0.0f, 2.0f) == 0 ? 0 : -2;
+    (void)device;
+    if (sActuatorCount == 0 || !sActuatorActuate) return -1;
+    int32_t ok = 0;
+    for (int32_t i = 0; i < sActuatorCount; i++) {
+        if (sActuatorActuate(sActuators[i], pattern, 0, 0.0f, 2.0f) == 0) ok++;
+    }
+    return ok > 0 ? 0 : -2;
 }
 
 int32_t TDHapticSetSystemClicks(int32_t enabled) {
     int32_t changed = 0;
-    for (int32_t i = 0; i < sDeviceCount; i++) {
-        if (!sActuators[i]) continue;
+    for (int32_t i = 0; i < sActuatorCount; i++) {
         bool ok = false;
         if (sActuatorSetSystem && sActuatorSetSystem(sActuators[i], enabled != 0) == 0) ok = true;
         if (sActuatorSetFirmware && sActuatorSetFirmware(sActuators[i], enabled != 0) == 0) ok = true;
         if (ok) changed++;
     }
     return changed;
+}
+
+int32_t TDHapticActuatorCount(void) {
+    return sActuatorCount;
 }
