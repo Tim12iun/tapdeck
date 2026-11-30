@@ -191,6 +191,14 @@ enum HapticTrigger: String, Codable, CaseIterable, Identifiable {
         case .release: return "Beim Loslassen"
         }
     }
+
+    var short: String {
+        switch self {
+        case .hit: return "Aufsetzen"
+        case .pressure: return "Druck"
+        case .release: return "Loslassen"
+        }
+    }
 }
 
 /// What happens to the mouse pointer while playing.
@@ -223,6 +231,14 @@ enum InputDevice: String, Codable, CaseIterable, Identifiable {
         case .all: return "Alle Trackpads"
         case .builtIn: return "Nur eingebautes Trackpad"
         case .external: return "Nur externes Trackpad"
+        }
+    }
+
+    var short: String {
+        switch self {
+        case .all: return "Alle"
+        case .builtIn: return "Eingebaut"
+        case .external: return "Extern"
         }
     }
 }

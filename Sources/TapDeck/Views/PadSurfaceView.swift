@@ -50,8 +50,8 @@ struct PadSurfaceView: View {
                         Text("Visualisierung")
                     }
                 }
-                .buttonStyle(DeckButtonStyle(tint: Theme.raised,
-                                             foreground: app.settings.visualizer ? Theme.accent : Theme.textPrimary))
+                .buttonStyle(DeckButtonStyle(foreground: app.settings.visualizer ? Theme.accent : Theme.textPrimary,
+                                             border: app.settings.visualizer ? Theme.accent : Theme.stroke))
                 .help("Zeigt Finger und Druck als fließende Animation (V im Spielmodus)")
             }
         }

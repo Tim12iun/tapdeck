@@ -3,6 +3,7 @@ import SwiftUI
 /// Bottom bar: capture, record, and the takes that can be dragged into the DAW.
 struct CaptureBar: View {
     @EnvironmentObject var app: AppState
+    @State private var takeToDelete: Take?
 
     var body: some View {
         HStack(spacing: Space.l) {
@@ -14,8 +15,8 @@ struct CaptureBar: View {
                             Text("Capture")
                         }
                     }
-                    .buttonStyle(DeckButtonStyle(tint: app.bufferCount > 0 ? Theme.accent : Theme.raised,
-                                                 foreground: app.bufferCount > 0 ? .black : Theme.textPrimary))
+                    .buttonStyle(DeckButtonStyle(foreground: app.bufferCount > 0 ? Theme.accent : Theme.textPrimary,
+                                                 border: app.bufferCount > 0 ? Theme.accent : Theme.stroke))
                     .help("Sichert, was du seit der letzten Pause gespielt hast (Leertaste im Spielmodus)")
 
                     Button(action: { app.toggleRecording() }) {
@@ -23,9 +24,10 @@ struct CaptureBar: View {
                             Image(systemName: app.isRecording ? "stop.fill" : "record.circle")
                             Text(app.isRecording ? "Stopp" : "Aufnahme")
                         }
+                        .frame(width: 88)
                     }
-                    .buttonStyle(DeckButtonStyle(tint: app.isRecording ? Theme.record : Theme.raised,
-                                                 foreground: Theme.textPrimary))
+                    .buttonStyle(DeckButtonStyle(foreground: app.isRecording ? Theme.record : Theme.textPrimary,
+                                                 border: app.isRecording ? Theme.record : Theme.stroke))
                     .help("Nimmt ohne Zeitlimit auf, bis du stoppst (R im Spielmodus)")
                 }
 
@@ -45,7 +47,7 @@ struct CaptureBar: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: Space.s) {
                         ForEach(app.takes) { take in
-                            TakeChip(take: take)
+                            TakeChip(take: take, onDelete: { takeToDelete = take })
                         }
                     }
                 }
@@ -76,6 +78,18 @@ struct CaptureBar: View {
         .padding(.horizontal, Space.l)
         .frame(height: 104)
         .background(Theme.surface)
+        .alert("Take löschen?", isPresented: Binding(
+            get: { takeToDelete != nil },
+            set: { if !$0 { takeToDelete = nil } }
+        )) {
+            Button("Abbrechen", role: .cancel) { takeToDelete = nil }
+            Button("Löschen", role: .destructive) {
+                if let take = takeToDelete { app.removeTake(take) }
+                takeToDelete = nil
+            }
+        } message: {
+            Text("Die MIDI-Datei in „Musik/TapDeck“ wird mitgelöscht.")
+        }
     }
 
     private var status: String {
@@ -92,6 +106,7 @@ struct CaptureBar: View {
 struct TakeChip: View {
     @EnvironmentObject var app: AppState
     var take: Take
+    var onDelete: () -> Void
 
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -104,6 +119,13 @@ struct TakeChip: View {
             MiniRoll(notes: take.notes, duration: take.duration)
                 .frame(width: 132, height: 34)
                 .background(RoundedRectangle(cornerRadius: Radius.s).fill(Theme.background))
+                .overlay(alignment: .topTrailing) {
+                    HStack(spacing: 2) {
+                        ChipIconButton(symbol: "folder", help: "Im Finder zeigen") { app.reveal(take) }
+                        ChipIconButton(symbol: "trash", help: "Take löschen") { onDelete() }
+                    }
+                    .padding(2)
+                }
 
             HStack(spacing: Space.xs) {
                 Text(TakeChip.timeFormatter.string(from: take.date))
@@ -123,7 +145,7 @@ struct TakeChip: View {
         }
         .padding(Space.s)
         .background(RoundedRectangle(cornerRadius: Radius.m).fill(Theme.raised))
-        .overlay(RoundedRectangle(cornerRadius: Radius.m).stroke(take.isAuto ? Theme.stroke : Theme.accent.opacity(0.6), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).stroke(take.isAuto ? Color.clear : Theme.textSecondary, lineWidth: 1))
         .opacity(take.fileURL == nil ? 0.5 : 1)
         .onDrag {
             if let url = take.fileURL {
@@ -133,7 +155,7 @@ struct TakeChip: View {
         }
         .contextMenu {
             Button("Im Finder zeigen") { app.reveal(take) }
-            Button("Löschen") { app.removeTake(take) }
+            Button("Löschen") { onDelete() }
         }
         .help("In eine MIDI-Spur ziehen. Gespeichert unter Musik/TapDeck.")
     }
@@ -164,5 +186,26 @@ struct MiniRoll: View {
                 context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(Theme.accent.opacity(alpha)))
             }
         }
+    }
+}
+
+/// Small icon button on a take, always with a tooltip.
+struct ChipIconButton: View {
+    var symbol: String
+    var help: String
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .regular))
+                .foregroundColor(hovering ? Theme.textPrimary : Theme.textSecondary)
+                .frame(width: 18, height: 18)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Theme.raisedHigh))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
     }
 }

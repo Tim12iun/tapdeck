@@ -24,11 +24,19 @@ struct TapDeckApp: App {
                 .environmentObject(app)
                 .environmentObject(updater)
                 .preferredColorScheme(.dark)
-                .onAppear { updater.check(silent: true) }
+                .onAppear { updater.startChecking() }
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .undoRedo) {
+                Button("Widerrufen") { app.undo() }
+                    .keyboardShortcut("z", modifiers: .command)
+                    .disabled(!app.canUndo)
+                Button("Wiederholen") { app.redo() }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(!app.canRedo)
+            }
         }
     }
 }

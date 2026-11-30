@@ -6,48 +6,41 @@ struct TopBar: View {
     @State private var showSetup = false
 
     var body: some View {
-        HStack(spacing: Space.l) {
+        HStack(spacing: Space.m) {
             Text("TapDeck")
                 .font(TextStyle.title)
                 .foregroundColor(Theme.textPrimary)
 
-            Picker("Modus", selection: $app.settings.mode) {
-                ForEach(PlayMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 340)
-            .disabled(app.armed)
-
-            Spacer()
-
-            StatusPill(text: statusText, color: app.midiAvailable && app.touchAvailable && app.sensorSeen ? Theme.ok : Theme.warning)
-                .help("MIDI-Port „\(AppState.portName)“. Der Punkt wird grün, sobald das Trackpad eine Berührung gemeldet hat.")
-
-            if case .available(let version, _) = updater.state {
-                Button(action: { updater.install() }) {
-                    HStack(spacing: Space.s) {
-                        Image(systemName: "arrow.down.circle.fill")
-                        Text("Update \(version) installieren")
-                    }
-                }
-                .buttonStyle(DeckButtonStyle(tint: Theme.raised, foreground: Theme.accent))
+            SegmentPicker(options: PlayMode.allCases.map { (value: $0, title: $0.title) },
+                          selection: $app.settings.mode)
+                .frame(width: 320)
                 .disabled(app.armed)
-                .help("Lädt die neue Version, ersetzt die App und startet sie neu")
-            } else if updater.state == .installing {
-                StatusPill(text: "Update wird installiert", color: Theme.warning)
+                .opacity(app.armed ? 0.35 : 1)
+
+            Spacer(minLength: Space.s)
+
+            // Fixed width, so a changing message never pushes the buttons around.
+            StatusPill(text: statusText, isProblem: !(app.midiAvailable && app.touchAvailable))
+                .frame(width: 168, alignment: .leading)
+                .help("MIDI-Port „\(AppState.portName)“. „Bereit“ erscheint, sobald das Trackpad eine Berührung gemeldet hat.")
+
+            // Always in place; only usable once a new version is fully downloaded.
+            Button(action: { updater.install() }) {
+                Image(systemName: "arrow.down.circle")
+                    .frame(width: 16)
             }
+            .buttonStyle(DeckButtonStyle(foreground: updater.isReady ? Theme.accent : Theme.textPrimary,
+                                         border: updater.isReady ? Theme.accent : Theme.stroke))
+            .disabled(!updater.isReady || app.armed)
+            .help(updater.isReady ? "Aktualisieren: \(updater.summary). Die App startet danach neu." : "Aktualisieren: \(updater.summary)")
 
             Button(action: { showSetup.toggle() }) {
-                HStack(spacing: Space.s) {
-                    Image(systemName: "questionmark.circle")
-                    Text("Einrichtung")
-                }
+                Image(systemName: "questionmark.circle")
+                    .frame(width: 16)
             }
             .buttonStyle(DeckButtonStyle())
             .disabled(app.armed)
+            .help("Einrichtung und Diagnose")
             .popover(isPresented: $showSetup, arrowEdge: .bottom) {
                 SetupGuide()
                     .environmentObject(app)
@@ -55,25 +48,26 @@ struct TopBar: View {
             }
 
             Button(action: { app.settings.pinned.toggle() }) {
-                HStack(spacing: Space.s) {
-                    Image(systemName: app.settings.pinned ? "pin.fill" : "pin")
-                    Text(app.settings.pinned ? "Fixiert" : "Fixieren")
-                }
+                Image(systemName: app.settings.pinned ? "pin.fill" : "pin")
+                    .frame(width: 16)
             }
-            .buttonStyle(DeckButtonStyle(tint: Theme.raised,
-                                         foreground: app.settings.pinned ? Theme.accent : Theme.textPrimary))
-            .help("Hält das Fenster über allen anderen Apps, auch über der DAW")
+            .buttonStyle(DeckButtonStyle(foreground: app.settings.pinned ? Theme.accent : Theme.textPrimary,
+                                         border: app.settings.pinned ? Theme.accent : Theme.stroke))
+            .help(app.settings.pinned ? "Fixiert: Das Fenster bleibt über allen anderen Apps" : "Fixieren: Fenster über allen anderen Apps halten")
 
+            // The one filled main action. Same size in both states.
             Button(action: { app.toggleArmed() }) {
                 HStack(spacing: Space.s) {
                     Image(systemName: app.armed ? "stop.fill" : "play.fill")
-                    Text(app.armed ? (app.pointerFree ? "Beenden" : "Beenden (Esc)") : "Spielen")
+                    Text(app.armed ? "Beenden" : "Spielen")
                 }
+                .frame(width: 92)
             }
             .buttonStyle(DeckButtonStyle(tint: app.armed ? Theme.raised : Theme.accent,
-                                         foreground: app.armed ? Theme.textPrimary : .black))
+                                         foreground: app.armed ? Theme.accent : .black,
+                                         border: app.armed ? Theme.accent : Color.clear))
             .keyboardShortcut(.return, modifiers: .command)
-            .help("Trackpad scharf schalten (⌘↩). Der Mauszeiger wird solange festgehalten.")
+            .help(app.armed ? "Spielen beenden (Esc oder ⌘↩)" : "Trackpad scharf schalten (⌘↩)")
         }
         .padding(.leading, 84) // room for the window buttons
         .padding(.trailing, Space.l)
@@ -84,20 +78,26 @@ struct TopBar: View {
     private var statusText: String {
         if !app.midiAvailable { return "MIDI-Port nicht verfügbar" }
         if !app.touchAvailable { return "Kein Trackpad gefunden" }
-        return app.sensorSeen ? "Bereit" : "Trackpad antippen zum Testen"
+        return app.sensorSeen ? "Bereit" : "Trackpad antippen"
     }
 }
 
 struct StatusPill: View {
     var text: String
-    var color: Color
+    var isProblem: Bool = false
 
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 7, height: 7)
+            if isProblem {
+                Text("!")
+                    .font(TextStyle.label)
+                    .foregroundColor(Theme.danger)
+            } else {
+                Circle().fill(Theme.textSecondary).frame(width: 6, height: 6)
+            }
             Text(text)
                 .font(TextStyle.caption)
-                .foregroundColor(Theme.textSecondary)
+                .foregroundColor(isProblem ? Theme.danger : Theme.textSecondary)
                 .lineLimit(1)
         }
     }
@@ -107,17 +107,6 @@ struct StatusPill: View {
 struct SetupGuide: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var updater: Updater
-
-    private var updateText: String {
-        switch updater.state {
-        case .idle: return "Version \(updater.currentVersion)"
-        case .checking: return "Suche nach Updates"
-        case .upToDate: return "Version \(updater.currentVersion) ist aktuell"
-        case .available(let version, _): return "Version \(version) ist verfügbar"
-        case .installing: return "Update wird installiert"
-        case .failed(let reason): return reason
-        }
-    }
 
     private let steps: [(String, String)] = [
         ("MIDI-Eingang einschalten", "Ableton: Einstellungen, Link/Tempo/MIDI. Beim Eingang „TapDeck“ den Haken bei „Track“ setzen. Das ist nur einmal nötig."),
@@ -136,9 +125,9 @@ struct SetupGuide: View {
                 HStack(alignment: .top, spacing: Space.m) {
                     Text("\(i + 1)")
                         .font(TextStyle.number)
-                        .foregroundColor(.black)
+                        .foregroundColor(Theme.textPrimary)
                         .frame(width: 22, height: 22)
-                        .background(Circle().fill(Theme.accent))
+                        .background(Circle().fill(Theme.raisedHigh))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(steps[i].0)
                             .font(TextStyle.label)
@@ -155,7 +144,7 @@ struct SetupGuide: View {
                 Button("Testton senden") { app.sendTestNote() }
                     .buttonStyle(DeckButtonStyle())
                 Button("Alle Pads durchspielen") { app.playAllPads() }
-                    .buttonStyle(DeckButtonStyle(tint: Theme.accent, foreground: .black))
+                    .buttonStyle(DeckButtonStyle())
             }
 
             Text("In anderen DAWs funktioniert es genauso: „TapDeck“ als MIDI-Eingang der Spur wählen.")
@@ -182,7 +171,7 @@ struct SetupGuide: View {
             Divider().overlay(Theme.stroke)
 
             HStack(spacing: Space.s) {
-                Text(updateText)
+                Text(updater.summary)
                     .font(TextStyle.caption)
                     .foregroundColor(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
