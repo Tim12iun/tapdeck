@@ -35,21 +35,50 @@ struct Pad: Codable, Equatable, Identifiable {
     var note: Int
     var label: String
     var colorIndex: Int
+    /// Place on the trackpad, 0...1, origin bottom-left. A width of 0 means "not placed yet".
+    var x: Double = 0
+    var y: Double = 0
+    var w: Double = 0
+    var h: Double = 0
 }
 
-/// A grid of pads. Index 0 is the bottom-left pad, counting left to right, then upwards
-/// (the same order Ableton's Drum Rack uses).
+extension Pad {
+    /// Layouts saved by earlier versions carry no positions; they are placed when the layout is read.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        note = try c.decode(Int.self, forKey: .note)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        colorIndex = try c.decodeIfPresent(Int.self, forKey: .colorIndex) ?? 0
+        x = try c.decodeIfPresent(Double.self, forKey: .x) ?? 0
+        y = try c.decodeIfPresent(Double.self, forKey: .y) ?? 0
+        w = try c.decodeIfPresent(Double.self, forKey: .w) ?? 0
+        h = try c.decodeIfPresent(Double.self, forKey: .h) ?? 0
+    }
+}
+
+/// The pads on the trackpad. Every pad is a free rectangle; `rows` and `cols` only describe the
+/// even grid a layout was last laid out in. Index 0 is the bottom-left pad of that grid, counting
+/// left to right, then upwards (the same order Ableton's Drum Rack uses).
 struct PadLayout: Codable, Equatable {
     var rows: Int
     var cols: Int
     var pads: [Pad]
+    /// Name of the saved layout this one came from, empty for an unsaved one.
+    var name: String = ""
+
+    /// Pads snap to this many steps across and up while they are moved or resized.
+    static let stepsX = 24
+    static let stepsY = 16
 
     static func chromatic(rows: Int, cols: Int, baseNote: Int) -> PadLayout {
         var pads: [Pad] = []
         for i in 0..<(rows * cols) {
             pads.append(Pad(id: i, note: MIDINote.clamp(baseNote + i), label: "", colorIndex: (i / cols) % 8))
         }
-        return PadLayout(rows: rows, cols: cols, pads: pads)
+        var layout = PadLayout(rows: rows, cols: cols, pads: pads)
+        layout.arrangeGrid()
+        return layout
     }
 
     static var defaultPads: PadLayout {
@@ -65,36 +94,89 @@ struct PadLayout: Codable, Equatable {
         for (i, s) in spec.enumerated() {
             pads.append(Pad(id: i, note: s.0, label: s.1, colorIndex: s.2))
         }
-        return PadLayout(rows: 2, cols: 3, pads: pads)
+        var layout = PadLayout(rows: 2, cols: 3, pads: pads)
+        layout.arrangeGrid()
+        return layout
     }
 
-    /// Pad under a normalized trackpad position (origin bottom-left).
+    /// Lays all pads out as an even grid of `rows` by `cols`.
+    mutating func arrangeGrid() {
+        let c = max(1, cols)
+        let r = max(1, rows)
+        for i in pads.indices {
+            pads[i].id = i
+            pads[i].x = Double(i % c) / Double(c)
+            pads[i].y = Double(min(r - 1, i / c)) / Double(r)
+            pads[i].w = 1 / Double(c)
+            pads[i].h = 1 / Double(r)
+        }
+    }
+
+    /// Pad under a normalized trackpad position (origin bottom-left), -1 where no pad lies.
     func index(x: Double, y: Double) -> Int {
-        let col = min(cols - 1, max(0, Int(x * Double(cols))))
-        let row = min(rows - 1, max(0, Int(y * Double(rows))))
-        return row * cols + col
+        for i in pads.indices.reversed() {
+            let p = pads[i]
+            if x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h { return i }
+        }
+        return -1
     }
 
+    /// true when a pad of this size fits there: inside the trackpad and not on top of another pad.
+    func fits(x: Double, y: Double, w: Double, h: Double, ignoring index: Int?) -> Bool {
+        let e = 0.0005
+        guard w > e, h > e, x >= -e, y >= -e, x + w <= 1 + e, y + h <= 1 + e else { return false }
+        for i in pads.indices where i != index {
+            let p = pads[i]
+            if x < p.x + p.w - e && p.x < x + w - e && y < p.y + p.h - e && p.y < y + h - e { return false }
+        }
+        return true
+    }
+
+    /// Adds a pad in the first free spot, looking from the top left. Returns its index, nil when the trackpad is full.
+    mutating func addPad() -> Int? {
+        let sx = 1 / Double(PadLayout.stepsX)
+        let sy = 1 / Double(PadLayout.stepsY)
+        for size in [(6, 4), (4, 4), (3, 2), (2, 2)] {
+            let w = Double(size.0) * sx
+            let h = Double(size.1) * sy
+            for row in stride(from: PadLayout.stepsY - size.1, through: 0, by: -1) {
+                for col in 0...(PadLayout.stepsX - size.0) {
+                    let x = Double(col) * sx
+                    let y = Double(row) * sy
+                    if fits(x: x, y: y, w: w, h: h, ignoring: nil) {
+                        let note = MIDINote.clamp((pads.map { $0.note }.max() ?? 35) + 1)
+                        pads.append(Pad(id: pads.count, note: note, label: "", colorIndex: pads.count % 8, x: x, y: y, w: w, h: h))
+                        return pads.count - 1
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    mutating func removePad(_ index: Int) {
+        guard pads.indices.contains(index), pads.count > 1 else { return }
+        pads.remove(at: index)
+        for i in pads.indices { pads[i].id = i }
+    }
+
+    /// Back to an even grid of the given size. Pads keep their notes in order; missing ones are added.
     mutating func resize(rows newRows: Int, cols newCols: Int) {
         let r = min(6, max(1, newRows))
         let c = min(8, max(1, newCols))
         let base = pads.first?.note ?? 36
         var result: [Pad] = []
-        for row in 0..<r {
-            for col in 0..<c {
-                let i = row * c + col
-                if row < rows, col < cols, row * cols + col < pads.count {
-                    var pad = pads[row * cols + col]
-                    pad.id = i
-                    result.append(pad)
-                } else {
-                    result.append(Pad(id: i, note: MIDINote.clamp(base + i), label: "", colorIndex: row % 8))
-                }
+        for i in 0..<(r * c) {
+            if i < pads.count {
+                result.append(pads[i])
+            } else {
+                result.append(Pad(id: i, note: MIDINote.clamp(base + i), label: "", colorIndex: (i / c) % 8))
             }
         }
         rows = r
         cols = c
         pads = result
+        arrangeGrid()
     }
 
     mutating func fillChromatic(from base: Int) {
@@ -102,13 +184,16 @@ struct PadLayout: Codable, Equatable {
             pads[i].note = MIDINote.clamp(base + i)
         }
     }
+}
 
-    mutating func swap(_ a: Int, _ b: Int) {
-        guard a != b, pads.indices.contains(a), pads.indices.contains(b) else { return }
-        let pa = pads[a]
-        let pb = pads[b]
-        pads[a] = Pad(id: a, note: pb.note, label: pb.label, colorIndex: pb.colorIndex)
-        pads[b] = Pad(id: b, note: pa.note, label: pa.label, colorIndex: pa.colorIndex)
+extension PadLayout {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rows = try c.decode(Int.self, forKey: .rows)
+        cols = try c.decode(Int.self, forKey: .cols)
+        pads = try c.decode([Pad].self, forKey: .pads)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        if pads.contains(where: { $0.w <= 0 || $0.h <= 0 }) { arrangeGrid() }
     }
 }
 

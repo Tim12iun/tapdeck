@@ -18,8 +18,7 @@ struct PadSurfaceView: View {
                     if app.settings.mode == .fx {
                         FXField(size: geo.size)
                     } else {
-                        grid
-                            .padding(gap)
+                        pads(in: geo.size)
                             .allowsHitTesting(!app.armed)
                             .opacity(app.settings.visualizer && app.armed ? 0.45 : 1)
                     }
@@ -35,15 +34,50 @@ struct PadSurfaceView: View {
                         }
                         .allowsHitTesting(false)
                     }
+
+                    if app.settings.mode != .fx, app.pickerOpen, !app.armed, !app.editingLayout,
+                       let index = app.selectedPad, app.layout.pads.indices.contains(index) {
+                        let pad = app.layout.pads[index]
+                        NoteCard(index: index, pad: pad)
+                            .position(cardPosition(for: pad, in: geo.size))
+                    }
                 }
             }
             .aspectRatio(1.55, contentMode: .fit)
 
-            HStack(spacing: Space.m) {
+            // Always the same buttons in the same place; what is not usable right now is greyed out.
+            HStack(spacing: Space.s) {
+                Button(action: { app.toggleLayoutEditing() }) {
+                    HStack(spacing: Space.s) {
+                        Image(systemName: "rectangle.3.group")
+                        Text("Layout bearbeiten")
+                    }
+                }
+                .buttonStyle(DeckButtonStyle(foreground: app.editingLayout ? Theme.accent : Theme.textPrimary,
+                                             border: app.editingLayout ? Theme.accent : Theme.stroke))
+                .disabled(app.armed || app.settings.mode == .fx)
+                .help("Felder verschieben, in der Größe ändern, hinzufügen und löschen")
+
+                Button(action: { app.addPad() }) {
+                    Image(systemName: "plus").frame(width: 16)
+                }
+                .buttonStyle(DeckButtonStyle())
+                .disabled(!app.editingLayout)
+                .help("Feld hinzufügen")
+
+                Button(action: { app.deleteSelectedPad() }) {
+                    Image(systemName: "trash").frame(width: 16)
+                }
+                .buttonStyle(DeckButtonStyle())
+                .disabled(!app.editingLayout || app.layout.pads.count <= 1)
+                .help("Ausgewähltes Feld löschen (⌘Z holt es zurück)")
+
                 Text(hint)
                     .font(TextStyle.caption)
                     .foregroundColor(app.armed ? Theme.textSecondary : Theme.textTertiary)
-                Spacer()
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
                 Button(action: { app.settings.visualizer.toggle() }) {
                     HStack(spacing: Space.s) {
                         Image(systemName: app.settings.visualizer ? "drop.fill" : "drop")
@@ -67,40 +101,34 @@ struct PadSurfaceView: View {
         if app.settings.mode == .fx {
             return "Noten und Controller werden erst nach „Spielen“ (⌘↩) gesendet  ·  bis zu zwei Finger steuern X, Y und Druck"
         }
-        return "Noten werden erst nach „Spielen“ (⌘↩) gesendet  ·  Pad anklicken zum Vorhören  ·  Pads ziehen zum Tauschen"
+        if app.editingLayout {
+            return "Feld ziehen zum Verschieben  ·  an der orangen Ecke ziehen für die Größe"
+        }
+        return "Pad anklicken: Note wählen und vorhören  ·  gespielt wird erst nach „Spielen“ (⌘↩)"
     }
 
-    private var grid: some View {
-        let layout = app.layout
-        return VStack(spacing: gap) {
-            ForEach(Array((0..<layout.rows).reversed()), id: \.self) { row in
-                HStack(spacing: gap) {
-                    ForEach(0..<layout.cols, id: \.self) { col in
-                        cell(layout: layout, index: row * layout.cols + col)
-                    }
-                }
+    private func pads(in size: CGSize) -> some View {
+        // The pads fill the surface up to half a gap from its edge, so neighbours end up one gap apart.
+        let area = CGSize(width: max(1, size.width - gap), height: max(1, size.height - gap))
+        return ZStack {
+            ForEach(app.layout.pads) { pad in
+                PadTile(pad: pad, area: area, gap: gap)
             }
         }
+        .frame(width: area.width, height: area.height)
     }
 
-    @ViewBuilder
-    private func cell(layout: PadLayout, index: Int) -> some View {
-        if layout.pads.indices.contains(index) {
-            PadCell(
-                pad: layout.pads[index],
-                isSelected: !app.armed && app.selectedPad == index,
-                velocity: app.hits[index]
-            )
-            .onTapGesture { app.select(index) }
-            .draggable(String(index))
-            .dropDestination(for: String.self) { items, _ in
-                guard let first = items.first, let from = Int(first) else { return false }
-                app.swapPads(from, index)
-                return true
-            }
-        } else {
-            Color.clear
-        }
+    /// Next to the pad, on whichever side has room, and always fully inside the surface.
+    private func cardPosition(for pad: Pad, in size: CGSize) -> CGPoint {
+        let card = NoteCard.size
+        let left = CGFloat(pad.x) * size.width
+        let right = CGFloat(pad.x + pad.w) * size.width
+        let midY = CGFloat(1 - pad.y - pad.h / 2) * size.height
+        var x = right + Space.s + card.width / 2
+        if x + card.width / 2 > size.width { x = left - Space.s - card.width / 2 }
+        x = min(max(card.width / 2, x), max(card.width / 2, size.width - card.width / 2))
+        let y = min(max(card.height / 2, midY), max(card.height / 2, size.height - card.height / 2))
+        return CGPoint(x: x, y: y)
     }
 }
 
@@ -121,16 +149,21 @@ struct PadCell: View {
             RoundedRectangle(cornerRadius: Radius.m)
                 .stroke(isSelected ? Theme.textPrimary : color.opacity(0.45), lineWidth: isSelected ? 2 : 1)
 
+            // The name is what you read while playing; the note stays small underneath.
             VStack(alignment: .leading, spacing: 2) {
-                if !pad.label.isEmpty {
+                if pad.label.isEmpty {
+                    Text(MIDINote.name(pad.note))
+                        .font(TextStyle.padNote)
+                        .foregroundColor(velocity == nil ? color : Theme.textPrimary)
+                } else {
                     Text(pad.label)
-                        .font(TextStyle.label)
+                        .font(TextStyle.padNote)
                         .foregroundColor(Theme.textPrimary)
                         .lineLimit(1)
+                    Text(MIDINote.name(pad.note))
+                        .font(TextStyle.caption)
+                        .foregroundColor(velocity == nil ? color : Theme.textPrimary)
                 }
-                Text(MIDINote.name(pad.note))
-                    .font(TextStyle.padNote)
-                    .foregroundColor(velocity == nil ? color : Theme.textPrimary)
             }
             .padding(Space.s)
         }
