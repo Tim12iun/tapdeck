@@ -284,7 +284,7 @@ struct InspectorView: View {
             .disabled(app.settings.inputDevice == .external)
             .opacity(app.settings.inputDevice == .external ? 0.35 : 1)
 
-            Text("An: Das gespielte Trackpad bewegt den Mauszeiger nicht mehr, eine Maus bleibt frei. macOS fragt einmal nach „Eingabeüberwachung“. Aus: Der Zeiger wird festgehalten.")
+            Text("An: Das gespielte Trackpad bewegt den Mauszeiger nicht mehr, eine Maus bleibt frei. macOS braucht dafür die Erlaubnis „Bedienungshilfen“. Aus: Der Zeiger wird festgehalten.")
                 .font(TextStyle.caption)
                 .foregroundColor(Theme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)

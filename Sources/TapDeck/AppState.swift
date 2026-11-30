@@ -43,6 +43,9 @@ final class AppState: ObservableObject {
     private let engine: TouchEngine
     private var keyMonitor: Any?
     private let seizer = PointerSeizer()
+    private let pointerTap = PointerTap()
+    /// Result of the last attempt to lock only the trackpad, for the diagnostics.
+    private var pointerLockNote = "noch nicht versucht"
     private var clicksMuted = false
 
     /// Earlier and later states of the two pad layouts, for ⌘Z and ⇧⌘Z.
@@ -338,6 +341,9 @@ final class AppState: ObservableObject {
             hapticSummary,
             "Eingabegerät: \(settings.inputDevice.title)",
             "Zeiger: \(settings.pointerMode.title)",
+            "Bedienungshilfen: \(PointerTap.trusted ? "erlaubt" : "nicht erlaubt")",
+            "Trackpad-Sperre: \(pointerLockNote)",
+            "Zeiger-Ereignisse: \(pointerTap.stats.droppedByDevice) per Gerät gesperrt, \(pointerTap.stats.droppedByTouch) per Berührung gesperrt, \(pointerTap.stats.passed) durchgelassen, Absender erkannt: \(pointerTap.stats.senderKnown ? "ja" : "nein")",
             "Haptik: \(settings.haptics.title), \(settings.hapticTrigger.title)",
         ].joined(separator: "\n")
     }
@@ -422,16 +428,27 @@ final class AppState: ObservableObject {
             if !clicksMuted { showToast("Der Systemklick ließ sich nicht abschalten") }
         }
         if settings.pointerMode == .detach || settings.inputDevice == .external {
-            switch seizer.seize(target: settings.inputDevice) {
-            case .seized:
-                // The played trackpad no longer moves the pointer; mouse and keyboard keep working.
-                pointerFree = true
-                armed = true
-                engine.setArmed(true)
-                return
-            case .noOtherPointer:
+            if !PointerTap.trusted {
+                PointerTap.requestTrust()
+                pointerLockNote = "Erlaubnis „Bedienungshilfen“ fehlt"
+                showToast("Erlaubnis „Bedienungshilfen“ fehlt, Zeiger wird festgehalten")
+            } else if !seizer.prepare(target: settings.inputDevice) {
+                pointerLockNote = "keine Maus gefunden"
                 showToast("Keine Maus gefunden, Zeiger wird festgehalten")
-            case .failed:
+            } else {
+                pointerTap.trackpadIDs = seizer.trackpadIDs
+                pointerTap.otherIDs = seizer.otherIDs
+                pointerTap.isTouching = { [weak self] in self?.engine.touchedRecently() ?? false }
+                if pointerTap.start() {
+                    // The played trackpad no longer moves the pointer; mouse and keyboard keep working.
+                    pointerLockNote = "aktiv, \(seizer.otherCount) anderes Zeigegerät, direkt gesperrt: \(seizer.seizedCount)"
+                    pointerFree = true
+                    armed = true
+                    engine.setArmed(true)
+                    return
+                }
+                seizer.release()
+                pointerLockNote = "Sperre ließ sich nicht einrichten"
                 showToast("Trackpad ließ sich nicht sperren, Zeiger wird festgehalten")
             }
         }
@@ -458,6 +475,7 @@ final class AppState: ObservableObject {
         }
         if pointerFree {
             pointerFree = false
+            pointerTap.stop()
             seizer.release()
             return
         }

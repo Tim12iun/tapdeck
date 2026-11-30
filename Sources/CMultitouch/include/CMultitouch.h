@@ -37,4 +37,7 @@ int32_t TDHapticSetSystemClicks(int32_t enabled);
 /// Number of haptic motors that could be opened.
 int32_t TDHapticActuatorCount(void);
 
+/// Registry ID of the HID service that produced a CGEvent (pass the CGEventRef), 0 when the system does not tell.
+uint64_t TDEventSenderID(void *cgEvent);
+
 #endif

@@ -66,6 +66,8 @@ final class TouchEngine {
     private let lock = NSLock()
     private var config: EngineConfig
     private var armed = false
+    /// Last moment a finger was on a played trackpad.
+    private var touchSeenAt: Double = 0
     private var active: [Int: Active] = [:]
     private var pending: Snapshot?
     private var deliveryScheduled = false
@@ -130,6 +132,13 @@ final class TouchEngine {
         lock.lock()
         config = newConfig
         lock.unlock()
+    }
+
+    /// true while fingers are on a played trackpad, and for a moment after they lift.
+    func touchedRecently(within seconds: Double = 0.25) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return CACurrentMediaTime() - touchSeenAt < seconds
     }
 
     func setArmed(_ on: Bool) {
@@ -286,6 +295,7 @@ final class TouchEngine {
             lock.unlock()
             return
         }
+        if touches.count > 0 { touchSeenAt = now }
         guard armed else {
             // Not playing: no MIDI, but still show the fingers so it is obvious the trackpad is being read.
             var preview: [TouchDot] = []
