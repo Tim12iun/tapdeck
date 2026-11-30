@@ -12,12 +12,14 @@ struct InspectorView: View {
                     fxSection(title: "Finger 2", first: 3)
                     fxOptionsSection
                     outputSection
+                    inputSection
                 } else {
                     padSection
                     layoutSection
                     velocitySection
                     outputSection
                     captureSection
+                    inputSection
                 }
             }
             .padding(Space.l)
@@ -198,6 +200,36 @@ struct InspectorView: View {
                     .toggleStyle(.switch)
                     .font(TextStyle.body)
                     .foregroundColor(Theme.textPrimary)
+            }
+        }
+    }
+
+    // MARK: Input
+
+    private var inputSection: some View {
+        InspectorSection(title: "Eingabegerät") {
+            Picker("Eingabegerät", selection: $app.settings.inputDevice) {
+                ForEach(InputDevice.allCases) { device in
+                    Text(device.title).tag(device)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+
+            HStack {
+                Text(app.deviceSummary)
+                    .font(TextStyle.caption)
+                    .foregroundColor(Theme.textSecondary)
+                Spacer()
+                Button("Neu suchen") { app.rescanDevices() }
+                    .buttonStyle(DeckButtonStyle())
+            }
+
+            if app.settings.inputDevice == .external {
+                Text("Im Spielmodus wird das externe Trackpad vom Mauszeiger abgekoppelt, das Trackpad des Macs bleibt normal benutzbar. macOS fragt dafür einmal nach der Erlaubnis „Eingabeüberwachung“.")
+                    .font(TextStyle.caption)
+                    .foregroundColor(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

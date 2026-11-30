@@ -144,6 +144,23 @@ struct VelocitySettings: Codable, Equatable {
     }
 }
 
+/// Which trackpads TapDeck listens to.
+enum InputDevice: String, Codable, CaseIterable, Identifiable {
+    case all
+    case builtIn
+    case external
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "Alle Trackpads"
+        case .builtIn: return "Nur eingebautes Trackpad"
+        case .external: return "Nur externes Trackpad"
+        }
+    }
+}
+
 /// Modulation mode: up to two fingers, each sending its position and pressure as MIDI controllers.
 struct FXSettings: Codable, Equatable {
     /// Controller numbers for finger 1 (X, Y, pressure) and finger 2 (X, Y, pressure). -1 switches a source off.
@@ -174,6 +191,7 @@ struct AppSettings: Codable, Equatable {
     var pinned: Bool = false
     /// Shows touches as liquid that reacts to pressure instead of plain dots.
     var visualizer: Bool = false
+    var inputDevice: InputDevice = .all
 }
 
 struct NoteSpan: Codable, Equatable {

@@ -67,7 +67,7 @@ struct TopBar: View {
             Button(action: { app.toggleArmed() }) {
                 HStack(spacing: Space.s) {
                     Image(systemName: app.armed ? "stop.fill" : "play.fill")
-                    Text(app.armed ? "Beenden (Esc)" : "Spielen")
+                    Text(app.armed ? (app.pointerFree ? "Beenden" : "Beenden (Esc)") : "Spielen")
                 }
             }
             .buttonStyle(DeckButtonStyle(tint: app.armed ? Theme.raised : Theme.accent,

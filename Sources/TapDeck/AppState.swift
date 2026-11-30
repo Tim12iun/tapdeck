@@ -29,6 +29,9 @@ final class AppState: ObservableObject {
     @Published var touchAvailable = false
     /// true once the trackpad has actually delivered a touch.
     @Published var sensorSeen = false
+    @Published var deviceSummary = ""
+    /// Play mode without a frozen pointer: the external trackpad was detached from the pointer instead.
+    @Published var pointerFree = false
     @Published var midiAvailable = false
     @Published var toast: String?
     /// After assigning a note in the picker, jump to the next pad.
@@ -38,6 +41,7 @@ final class AppState: ObservableObject {
     private let capture: CaptureBuffer
     private let engine: TouchEngine
     private var keyMonitor: Any?
+    private let seizer = PointerSeizer()
     private var statsTimer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var toastToken = 0
@@ -77,6 +81,7 @@ final class AppState: ObservableObject {
             self?.addTake(notes, isAuto: true)
         }
         touchAvailable = engine.start()
+        updateDeviceSummary()
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self, self.armed else { return event }
@@ -110,7 +115,8 @@ final class AppState: ObservableObject {
         // Never leave the pointer frozen when the app loses focus or quits.
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.disarm()
+            // With a free pointer the whole point is to keep working in the DAW while playing.
+            if self?.pointerFree == false { self?.disarm() }
         })
         observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
             self?.applyPin()
@@ -150,6 +156,7 @@ final class AppState: ObservableObject {
     private static func makeConfig(_ s: AppSettings) -> EngineConfig {
         EngineConfig(
             mode: s.mode,
+            input: s.inputDevice,
             fx: s.fx,
             layout: s.mode == .drums ? s.drumLayout : s.padLayout,
             velocity: s.mode == .drums ? s.drumVelocity : s.padVelocity,
@@ -246,6 +253,27 @@ final class AppState: ObservableObject {
         engine.audition(note: note)
     }
 
+    // MARK: - Input device
+
+    /// Looks for trackpads again, for example after connecting a Magic Trackpad.
+    func rescanDevices() {
+        disarm()
+        touchAvailable = engine.restart()
+        updateDeviceSummary()
+    }
+
+    private func updateDeviceSummary() {
+        let total = engine.deviceCount
+        let external = engine.externalCount
+        if total == 0 {
+            deviceSummary = "Kein Trackpad gefunden"
+        } else if external == 0 {
+            deviceSummary = total == 1 ? "1 Trackpad gefunden, kein externes" : "\(total) Trackpads gefunden, kein externes"
+        } else {
+            deviceSummary = "\(total) Trackpads gefunden, davon \(external) extern"
+        }
+    }
+
     // MARK: - Modulation
 
     /// What the liquid visualisation uses for colors: the pads, or one plain field in modulation mode.
@@ -294,6 +322,16 @@ final class AppState: ObservableObject {
             showToast("Kein Trackpad gefunden")
             return
         }
+        if settings.inputDevice == .external {
+            if seizer.seize() {
+                // The external trackpad no longer moves the pointer; everything else keeps working.
+                pointerFree = true
+                armed = true
+                engine.setArmed(true)
+                return
+            }
+            showToast("Externes Trackpad ließ sich nicht abkoppeln, Zeiger wird festgehalten")
+        }
         // Park the pointer on the pad surface and freeze it there, so drumming doesn't click around.
         if let window = NSApp.keyWindow ?? NSApp.mainWindow, let screen = NSScreen.screens.first {
             let frame = window.frame
@@ -311,6 +349,11 @@ final class AppState: ObservableObject {
         guard armed else { return }
         armed = false
         engine.setArmed(false)
+        if pointerFree {
+            pointerFree = false
+            seizer.release()
+            return
+        }
         CGAssociateMouseAndMouseCursorPosition(1)
         NSCursor.unhide()
     }

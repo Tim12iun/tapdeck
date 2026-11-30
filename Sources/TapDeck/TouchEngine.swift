@@ -11,6 +11,7 @@ struct TouchDot: Identifiable, Equatable {
 
 struct EngineConfig {
     var mode: PlayMode
+    var input: InputDevice
     var fx: FXSettings
     var layout: PadLayout
     var velocity: VelocitySettings
@@ -64,6 +65,10 @@ final class TouchEngine {
     private var deliveryScheduled = false
     private var lastVelocity = 0
     private var fxSlots: [Int?] = [nil, nil]
+    /// device index -> built into the Mac. Missing when the system does not say.
+    private var deviceBuiltIn: [Int: Bool] = [:]
+    private(set) var deviceCount = 0
+    private(set) var externalCount = 0
     private var fxValues: [Int] = Array(repeating: -1, count: 6)
 
     init(midi: MIDIOutput, capture: CaptureBuffer, config: EngineConfig) {
@@ -81,7 +86,38 @@ final class TouchEngine {
             let buffer = UnsafeBufferPointer(start: touches, count: touches == nil ? 0 : Int(count))
             engine.handleFrame(buffer, device: Int(device))
         }, context)
+
+        var kinds: [Int: Bool] = [:]
+        var externals = 0
+        if devices > 0 {
+            for i in 0..<Int(devices) {
+                let kind = TDMultitouchDeviceIsBuiltIn(Int32(i))
+                if kind >= 0 { kinds[i] = kind == 1 }
+                if kind == 0 { externals += 1 }
+            }
+        }
+        lock.lock()
+        deviceBuiltIn = kinds
+        deviceCount = max(0, Int(devices))
+        externalCount = externals
+        lock.unlock()
         return devices > 0
+    }
+
+    /// Looks for trackpads again, for one that was connected after launch.
+    func restart() -> Bool {
+        setArmed(false)
+        TDMultitouchStop()
+        return start()
+    }
+
+    /// Must be called with the lock held.
+    private func accepts(device: Int) -> Bool {
+        switch config.input {
+        case .all: return true
+        case .builtIn: return deviceBuiltIn[device] != false
+        case .external: return deviceBuiltIn[device] != true
+        }
     }
 
     func setConfig(_ newConfig: EngineConfig) {
@@ -220,6 +256,10 @@ final class TouchEngine {
         var finished: [[NoteSpan]] = []
 
         lock.lock()
+        guard accepts(device: device) else {
+            lock.unlock()
+            return
+        }
         guard armed else {
             // Not playing: no MIDI, but still show the fingers so it is obvious the trackpad is being read.
             var preview: [TouchDot] = []

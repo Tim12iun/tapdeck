@@ -23,4 +23,7 @@ typedef void (*TDFrameCallback)(const TDTouch *touches, int32_t count, int32_t d
 int32_t TDMultitouchStart(TDFrameCallback callback, void *context);
 void TDMultitouchStop(void);
 
+/// 1 = built into the Mac, 0 = external (Magic Trackpad), -1 = unknown.
+int32_t TDMultitouchDeviceIsBuiltIn(int32_t device);
+
 #endif

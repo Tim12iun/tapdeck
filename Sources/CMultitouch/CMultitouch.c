@@ -1,6 +1,7 @@
 #include "CMultitouch.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
+#include <stdbool.h>
 
 // Layout of the touch record delivered by MultitouchSupport (undocumented, stable for many macOS releases).
 typedef struct { float x, y; } MTPoint;
@@ -35,6 +36,7 @@ static void (*sRegister)(MTDeviceRef, MTContactCallback);
 static void (*sUnregister)(MTDeviceRef, MTContactCallback);
 static void (*sDeviceStart)(MTDeviceRef, int);
 static void (*sDeviceStop)(MTDeviceRef);
+static bool (*sIsBuiltIn)(MTDeviceRef);
 
 static CFArrayRef sDeviceList = NULL;
 static MTDeviceRef sDevices[TD_MAX_DEVICES];
@@ -79,6 +81,7 @@ int32_t TDMultitouchStart(TDFrameCallback callback, void *context) {
     sUnregister = dlsym(lib, "MTUnregisterContactFrameCallback");
     sDeviceStart = dlsym(lib, "MTDeviceStart");
     sDeviceStop = dlsym(lib, "MTDeviceStop");
+    sIsBuiltIn = dlsym(lib, "MTDeviceIsBuiltIn");
     if (!sCreateList || !sRegister || !sDeviceStart) return -2;
 
     CFArrayRef list = sCreateList();
@@ -111,4 +114,9 @@ void TDMultitouchStop(void) {
     sDeviceCount = 0;
     CFRelease(sDeviceList);
     sDeviceList = NULL;
+}
+
+int32_t TDMultitouchDeviceIsBuiltIn(int32_t device) {
+    if (!sIsBuiltIn || device < 0 || device >= sDeviceCount) return -1;
+    return sIsBuiltIn(sDevices[device]) ? 1 : 0;
 }
