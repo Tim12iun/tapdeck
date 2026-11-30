@@ -18,6 +18,12 @@ final class AppState: ObservableObject {
         }
     }
     @Published var selectedPad: Int? = 0
+    /// The note grid is open next to the selected pad.
+    @Published var pickerOpen = false
+    /// Pads can be moved, resized, added and removed on the surface.
+    @Published var editingLayout = false
+    /// Layouts the user saved under a name, shared by both pad modes.
+    @Published var savedLayouts: [PadLayout] = []
     @Published var armed = false
     @Published var dots: [TouchDot] = []
     @Published var hits: [Int: Int] = [:]
@@ -40,8 +46,6 @@ final class AppState: ObservableObject {
     @Published var pointerFree = false
     @Published var midiAvailable = false
     @Published var toast: String?
-    /// After assigning a note in the picker, jump to the next pad.
-    @Published var autoAdvance = true
 
     private let midi: MIDIOutput
     private let capture: CaptureBuffer
@@ -74,6 +78,7 @@ final class AppState: ObservableObject {
     private var toastToken = 0
 
     private static let settingsKey = "settings.v1"
+    private static let layoutsKey = "layouts.v1"
     private static let maxTakes = 10
 
     init() {
@@ -83,6 +88,10 @@ final class AppState: ObservableObject {
             loaded = decoded
         }
         settings = loaded
+        if let data = UserDefaults.standard.data(forKey: AppState.layoutsKey),
+           let decoded = try? JSONDecoder().decode([PadLayout].self, from: data) {
+            savedLayouts = decoded
+        }
 
         let midiOutput = MIDIOutput(name: AppState.portName)
         let captureBuffer = CaptureBuffer()
@@ -124,6 +133,10 @@ final class AppState: ObservableObject {
             guard let self = self else { return event }
             if self.recordingHotKey {
                 self.finishHotKeyRecording(with: event)
+                return nil
+            }
+            if event.keyCode == 53, !self.armed, self.pickerOpen {
+                self.pickerOpen = false
                 return nil
             }
             guard self.armed else { return event }
@@ -267,9 +280,11 @@ final class AppState: ObservableObject {
 
     // MARK: - Editing
 
+    /// A click on a pad: hear it and, outside of layout editing, open the note grid next to it.
     func select(_ index: Int) {
         guard layout.pads.indices.contains(index) else { return }
         selectedPad = index
+        if !editingLayout { pickerOpen = true }
         engine.audition(note: layout.pads[index].note)
     }
 
@@ -288,36 +303,105 @@ final class AppState: ObservableObject {
         engine.audition(note: clamped)
     }
 
-    func swapPads(_ a: Int, _ b: Int) {
-        var l = layout
-        l.swap(a, b)
-        layout = l
-        selectedPad = b
-    }
-
     func resize(rows: Int, cols: Int) {
         var l = layout
         l.resize(rows: rows, cols: cols)
         layout = l
     }
 
-    func fillChromatic() {
+    /// Lays the notes out like the Drum Rack: bottom-left pad first, then upwards in half steps from C1.
+    func fillLikeDrumRack() {
         var l = layout
-        l.fillChromatic(from: l.pads.first?.note ?? 36)
+        l.fillChromatic(from: 36)
         layout = l
     }
 
     func applyPreset(_ preset: PadLayout) {
         layout = preset
         selectedPad = 0
+        pickerOpen = false
     }
 
-    /// Assigns a note from the picker to a pad and moves on to the next pad, in Drum Rack order.
+    /// Assigns a note from the grid to a pad and moves on to the next pad.
     func assign(note: Int, to index: Int) {
         setNote(index, to: note)
         let count = layout.pads.count
-        if autoAdvance, count > 1 {
+        if count > 1 {
             selectedPad = (index + 1) % count
+        }
+    }
+
+    // MARK: - Free layout
+
+    func toggleLayoutEditing() {
+        editingLayout.toggle()
+        pickerOpen = false
+    }
+
+    /// Moves or resizes a pad. Positions that leave the trackpad or cover another pad are ignored.
+    func placePad(_ index: Int, x: Double, y: Double, w: Double, h: Double) {
+        var l = layout
+        guard l.pads.indices.contains(index), l.fits(x: x, y: y, w: w, h: h, ignoring: index) else { return }
+        let p = l.pads[index]
+        guard p.x != x || p.y != y || p.w != w || p.h != h else { return }
+        l.pads[index].x = x
+        l.pads[index].y = y
+        l.pads[index].w = w
+        l.pads[index].h = h
+        layout = l
+    }
+
+    func addPad() {
+        var l = layout
+        if let index = l.addPad() {
+            layout = l
+            selectedPad = index
+        } else {
+            showToast("Kein Platz frei, erst ein Feld kleiner ziehen")
+        }
+    }
+
+    func deleteSelectedPad() {
+        guard let index = selectedPad, layout.pads.count > 1 else { return }
+        var l = layout
+        l.removePad(index)
+        layout = l
+        selectedPad = min(index, l.pads.count - 1)
+    }
+
+    func hasSavedLayout(named name: String) -> Bool {
+        savedLayouts.contains { $0.name == name }
+    }
+
+    /// Stores the current layout under a name, replacing a saved one with the same name.
+    func saveLayout(named rawName: String) {
+        let name = rawName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        var l = layout
+        l.name = name
+        layout = l
+        if let existing = savedLayouts.firstIndex(where: { $0.name == name }) {
+            savedLayouts[existing] = l
+        } else {
+            savedLayouts.append(l)
+        }
+        persistLayouts()
+        showToast("Layout „\(name)“ gespeichert")
+    }
+
+    func deleteSavedLayout(named name: String) {
+        savedLayouts.removeAll { $0.name == name }
+        persistLayouts()
+        if layout.name == name {
+            var l = layout
+            l.name = ""
+            layout = l
+        }
+    }
+
+    private func persistLayouts() {
+        if let data = try? JSONEncoder().encode(savedLayouts) {
+            UserDefaults.standard.set(data, forKey: AppState.layoutsKey)
         }
     }
 
@@ -487,7 +571,7 @@ final class AppState: ObservableObject {
 
     /// What the liquid visualisation uses for colors: the pads, or one plain field in modulation mode.
     var visualLayout: PadLayout {
-        settings.mode == .fx ? PadLayout(rows: 1, cols: 1, pads: [Pad(id: 0, note: 0, label: "", colorIndex: 4)]) : layout
+        settings.mode == .fx ? PadLayout(rows: 1, cols: 1, pads: [Pad(id: 0, note: 0, label: "", colorIndex: 4, x: 0, y: 0, w: 1, h: 1)]) : layout
     }
 
     func fxController(_ source: Int) -> Int {
@@ -527,6 +611,8 @@ final class AppState: ObservableObject {
 
     func arm() {
         guard !armed else { return }
+        editingLayout = false
+        pickerOpen = false
         // A trackpad connected after launch is picked up here, without a separate search button.
         if !touchAvailable || !sensorSeen {
             touchAvailable = engine.restart()

@@ -3,7 +3,9 @@ import SwiftUI
 struct InspectorView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var updater: Updater
-    @State private var pickerBank: Int? = nil
+    @State private var layoutName = ""
+    @State private var confirmOverwrite = false
+    @State private var confirmDelete = false
 
     var body: some View {
         ScrollView {
@@ -37,8 +39,20 @@ struct InspectorView: View {
         .background(Theme.surface)
         .disabled(app.armed)
         .opacity(app.armed ? 0.5 : 1)
-        .onChange(of: app.selectedPad) { _ in pickerBank = nil }
-        .onChange(of: app.settings.mode) { _ in pickerBank = nil }
+        .onAppear { layoutName = app.layout.name }
+        .onChange(of: app.layout.name) { layoutName = $0 }
+        .alert("Layout „\(layoutName)“ überschreiben?", isPresented: $confirmOverwrite) {
+            Button("Abbrechen", role: .cancel) {}
+            Button("Überschreiben", role: .destructive) { app.saveLayout(named: layoutName) }
+        } message: {
+            Text("Das gespeicherte Layout mit diesem Namen wird ersetzt.")
+        }
+        .alert("Layout „\(app.layout.name)“ löschen?", isPresented: $confirmDelete) {
+            Button("Abbrechen", role: .cancel) {}
+            Button("Löschen", role: .destructive) { app.deleteSavedLayout(named: app.layout.name) }
+        } message: {
+            Text("Die Felder auf dem Trackpad bleiben, nur das gespeicherte Layout wird entfernt.")
+        }
     }
 
     // MARK: Pad
@@ -50,22 +64,9 @@ struct InspectorView: View {
                 let pad = app.layout.pads[index]
 
                 InspectorRow(label: "Note") {
-                    HStack(spacing: Space.xs) {
-                        StepButton(symbol: "minus") { app.setNote(index, to: pad.note - 1) }
-                        Text("\(MIDINote.name(pad.note))  ·  \(pad.note)")
-                            .font(TextStyle.number)
-                            .foregroundColor(Theme.textPrimary)
-                            .frame(minWidth: 76)
-                        StepButton(symbol: "plus") { app.setNote(index, to: pad.note + 1) }
-                    }
-                }
-                NotePicker(index: index, pad: pad, bank: $pickerBank)
-
-                InspectorRow(label: "Oktave") {
-                    HStack(spacing: Space.xs) {
-                        StepButton(symbol: "chevron.down") { app.setNote(index, to: pad.note - 12) }
-                        StepButton(symbol: "chevron.up") { app.setNote(index, to: pad.note + 12) }
-                    }
+                    Text("\(MIDINote.name(pad.note))  ·  \(pad.note)")
+                        .font(TextStyle.number)
+                        .foregroundColor(Theme.textPrimary)
                 }
                 InspectorRow(label: "Name") {
                     TextField("z. B. Kick", text: Binding(
@@ -92,7 +93,7 @@ struct InspectorView: View {
                     }
                 }
             } else {
-                Text("Wähle ein Pad aus, um seine Note zu ändern.")
+                Text("Klick ein Pad an: Daneben öffnet sich das Raster für die Note.")
                     .font(TextStyle.caption)
                     .foregroundColor(Theme.textSecondary)
             }
@@ -103,36 +104,70 @@ struct InspectorView: View {
 
     private var layoutSection: some View {
         InspectorSection(title: "Layout", expandedByDefault: false) {
-            InspectorRow(label: "Zeilen") {
+            InspectorRow(label: "Aktuell") {
+                Menu(app.layout.name.isEmpty ? "Nicht gespeichert" : app.layout.name) {
+                    Section("Meine Layouts") {
+                        ForEach(app.savedLayouts, id: \.name) { saved in
+                            Button(saved.name) { app.applyPreset(saved) }
+                        }
+                    }
+                    Section("Vorlagen") {
+                        Button("4 × 4 wie Drum Rack") { app.applyPreset(.chromatic(rows: 4, cols: 4, baseNote: 36)) }
+                        Button("2 × 4") { app.applyPreset(.chromatic(rows: 2, cols: 4, baseNote: 36)) }
+                        Button("3 × 3") { app.applyPreset(.chromatic(rows: 3, cols: 3, baseNote: 36)) }
+                        Button("2 × 3 Drum-Kit") { app.applyPreset(.defaultDrums) }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            }
+
+            HStack(spacing: Space.s) {
+                TextField("Name für dieses Layout", text: $layoutName)
+                    .textFieldStyle(.plain)
+                    .font(TextStyle.body)
+                    .foregroundColor(Theme.textPrimary)
+                    .padding(.horizontal, Space.s)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: Radius.s).fill(Theme.raised))
+                Button("Speichern") {
+                    if app.hasSavedLayout(named: layoutName.trimmingCharacters(in: .whitespaces)) {
+                        confirmOverwrite = true
+                    } else {
+                        app.saveLayout(named: layoutName)
+                    }
+                }
+                .buttonStyle(DeckButtonStyle())
+                .disabled(layoutName.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button(action: { confirmDelete = true }) {
+                    Image(systemName: "trash").frame(width: 16)
+                }
+                .buttonStyle(DeckButtonStyle())
+                .disabled(!app.hasSavedLayout(named: app.layout.name))
+                .help("Gespeichertes Layout löschen")
+            }
+
+            InspectorRow(label: "Raster: Zeilen") {
                 HStack(spacing: Space.xs) {
                     StepButton(symbol: "minus") { app.resize(rows: app.layout.rows - 1, cols: app.layout.cols) }
                     Text("\(app.layout.rows)").font(TextStyle.number).foregroundColor(Theme.textPrimary).frame(minWidth: 24)
                     StepButton(symbol: "plus") { app.resize(rows: app.layout.rows + 1, cols: app.layout.cols) }
                 }
             }
-            InspectorRow(label: "Spalten") {
+            InspectorRow(label: "Raster: Spalten") {
                 HStack(spacing: Space.xs) {
                     StepButton(symbol: "minus") { app.resize(rows: app.layout.rows, cols: app.layout.cols - 1) }
                     Text("\(app.layout.cols)").font(TextStyle.number).foregroundColor(Theme.textPrimary).frame(minWidth: 24)
                     StepButton(symbol: "plus") { app.resize(rows: app.layout.rows, cols: app.layout.cols + 1) }
                 }
             }
-            HStack(spacing: Space.s) {
-                Menu("Vorlage") {
-                    Button("4 × 4 wie Drum Rack (ab C1)") { app.applyPreset(.chromatic(rows: 4, cols: 4, baseNote: 36)) }
-                    Button("2 × 4 (ab C1)") { app.applyPreset(.chromatic(rows: 2, cols: 4, baseNote: 36)) }
-                    Button("3 × 3 (ab C1)") { app.applyPreset(.chromatic(rows: 3, cols: 3, baseNote: 36)) }
-                    Button("2 × 3 Drum-Kit") { app.applyPreset(.defaultDrums) }
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-
-                Spacer()
-
-                Button("Aufsteigend füllen") { app.fillChromatic() }
-                    .buttonStyle(DeckButtonStyle())
-                    .help("Nummeriert alle Pads in Halbtönen durch, beginnend mit der Note des Pads unten links")
-            }
+            Button("Noten wie im Drum Rack belegen") { app.fillLikeDrumRack() }
+                .buttonStyle(DeckButtonStyle())
+                .help("Legt alle Pads der Reihe nach auf die Noten ab C1, unten links beginnend, so wie das Drum Rack sie anordnet")
+            Text("Frei verschieben und in der Größe ändern: „Layout bearbeiten“ unter dem Trackpad. Die Raster-Knöpfe ordnen alle Felder wieder gleichmäßig an.")
+                .font(TextStyle.caption)
+                .foregroundColor(Theme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -439,71 +474,6 @@ struct StepButton: View {
                 .background(RoundedRectangle(cornerRadius: Radius.s).fill(Theme.raised))
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// A 4 × 4 block of notes laid out like the pads of a Drum Rack. Click a cell to route the selected pad there.
-struct NotePicker: View {
-    @EnvironmentObject var app: AppState
-    var index: Int
-    var pad: Pad
-    @Binding var bank: Int?
-
-    /// Drum Rack pages are 16 notes wide and one of them starts at C1 (36).
-    static func bankStart(for note: Int) -> Int {
-        let n = max(4, note)
-        return 4 + ((n - 4) / 16) * 16
-    }
-
-    var body: some View {
-        let base = bank ?? NotePicker.bankStart(for: pad.note)
-        let used = Set(app.layout.pads.map { $0.note })
-
-        VStack(alignment: .leading, spacing: Space.s) {
-            HStack(spacing: Space.xs) {
-                Text("Drum-Rack-Pads \(MIDINote.name(base)) bis \(MIDINote.name(min(127, base + 15)))")
-                    .font(TextStyle.caption)
-                    .foregroundColor(Theme.textSecondary)
-                Spacer()
-                StepButton(symbol: "chevron.down") { bank = max(4, base - 16) }
-                StepButton(symbol: "chevron.up") { bank = min(116, base + 16) }
-            }
-
-            VStack(spacing: 4) {
-                ForEach([3, 2, 1, 0], id: \.self) { row in
-                    HStack(spacing: 4) {
-                        ForEach(0..<4, id: \.self) { col in
-                            cell(note: base + row * 4 + col, used: used)
-                        }
-                    }
-                }
-            }
-
-            Toggle("Danach zum nächsten Pad springen", isOn: $app.autoAdvance)
-                .toggleStyle(TwoDotToggleStyle())
-        }
-    }
-
-    @ViewBuilder
-    private func cell(note: Int, used: Set<Int>) -> some View {
-        if note <= 127 {
-            let isCurrent = note == pad.note
-            let isUsed = used.contains(note)
-            Button(action: { app.assign(note: note, to: index) }) {
-                Text(MIDINote.name(note))
-                    .font(TextStyle.caption)
-                    .foregroundColor(isCurrent ? Theme.accent : (isUsed ? Theme.textPrimary : Theme.textSecondary))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 28)
-                    .background(RoundedRectangle(cornerRadius: Radius.s).fill(isCurrent ? Theme.raisedHigh : Theme.raised))
-                    .overlay(RoundedRectangle(cornerRadius: Radius.s)
-                        .stroke(isCurrent ? Theme.accent : (isUsed ? Theme.textSecondary : Color.clear), lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .help(isUsed && !isCurrent ? "Diese Note liegt schon auf einem anderen Pad" : "Ausgewähltes Pad auf diese Note legen")
-        } else {
-            Color.clear.frame(maxWidth: .infinity).frame(height: 28)
-        }
     }
 }
 
