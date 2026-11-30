@@ -488,6 +488,7 @@ final class AppState: ObservableObject {
             "TapDeck \(version)",
             "macOS \(os)",
             "MIDI-Port: \(midiAvailable ? "aktiv" : "nicht verfügbar")",
+            "MIDI gesendet: \(midi.sentCount) Nachrichten, letzte Antwort \(midi.lastStatus)",
             "Trackpads: \(deviceSummary)",
             "Berührung empfangen: \(sensorSeen ? "ja" : "nein")",
             sensorReport,

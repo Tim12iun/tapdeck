@@ -6,6 +6,9 @@ final class MIDIOutput {
     private var client = MIDIClientRef()
     private var source = MIDIEndpointRef()
     private(set) var isReady = false
+    /// Messages handed to the system since launch, and what the system answered last (0 = fine).
+    private(set) var sentCount = 0
+    private(set) var lastStatus: OSStatus = 0
     let name: String
 
     init(name: String) {
@@ -39,7 +42,8 @@ final class MIDIOutput {
         var list = MIDIPacketList()
         let packet = MIDIPacketListInit(&list)
         _ = MIDIPacketListAdd(&list, MemoryLayout<MIDIPacketList>.size, packet, 0, bytes.count, bytes)
-        MIDIReceived(source, &list)
+        lastStatus = MIDIReceived(source, &list)
+        sentCount += 1
     }
 
     func noteOn(_ note: Int, velocity: Int, channel: UInt8) {

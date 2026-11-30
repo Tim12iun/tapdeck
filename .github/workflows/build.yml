@@ -21,6 +21,11 @@ jobs:
       - name: Build app
         run: ./scripts/build.sh
 
+      # Sends notes through a virtual MIDI port and checks that they arrive. The runner has no trackpad,
+      # so only the MIDI half can pass here.
+      - name: Self-test (MIDI path)
+        run: build/TapDeck.app/Contents/MacOS/TapDeck --selftest 1
+
       - name: Package
         run: ditto -c -k --keepParent build/TapDeck.app TapDeck.zip
 
