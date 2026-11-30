@@ -215,3 +215,20 @@ int32_t TDHapticSetSystemClicks(int32_t enabled) {
 int32_t TDHapticActuatorCount(void) {
     return sActuatorCount;
 }
+
+uint64_t TDEventSenderID(void *cgEvent) {
+    static bool resolved = false;
+    static CFTypeRef (*copyHIDEvent)(void *) = NULL;
+    static uint64_t (*senderID)(CFTypeRef) = NULL;
+    if (!resolved) {
+        copyHIDEvent = (CFTypeRef (*)(void *))dlsym(RTLD_DEFAULT, "CGEventCopyIOHIDEvent");
+        senderID = (uint64_t (*)(CFTypeRef))dlsym(RTLD_DEFAULT, "IOHIDEventGetSenderID");
+        resolved = true;
+    }
+    if (!copyHIDEvent || !senderID || !cgEvent) return 0;
+    CFTypeRef hidEvent = copyHIDEvent(cgEvent);
+    if (!hidEvent) return 0;
+    uint64_t result = senderID(hidEvent);
+    CFRelease(hidEvent);
+    return result;
+}
