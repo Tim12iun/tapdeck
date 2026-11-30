@@ -144,6 +144,38 @@ struct VelocitySettings: Codable, Equatable {
     }
 }
 
+/// Haptic tick from the trackpad when a pad is hit.
+enum HapticMode: String, Codable, CaseIterable, Identifiable {
+    case off
+    case light
+    case medium
+    case strong
+    case dynamic
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: return "Aus"
+        case .light: return "Leicht"
+        case .medium: return "Mittel"
+        case .strong: return "Stark"
+        case .dynamic: return "Folgt dem Anschlag"
+        }
+    }
+
+    /// System actuation ID for a hit of the given velocity, nil when switched off.
+    func pattern(velocity: Int) -> Int32? {
+        switch self {
+        case .off: return nil
+        case .light: return 1
+        case .medium: return 3
+        case .strong: return 5
+        case .dynamic: return velocity < 50 ? 1 : (velocity < 100 ? 3 : 5)
+        }
+    }
+}
+
 /// Which trackpads TapDeck listens to.
 enum InputDevice: String, Codable, CaseIterable, Identifiable {
     case all
@@ -192,6 +224,7 @@ struct AppSettings: Codable, Equatable {
     /// Shows touches as liquid that reacts to pressure instead of plain dots.
     var visualizer: Bool = false
     var inputDevice: InputDevice = .all
+    var haptics: HapticMode = .off
 }
 
 struct NoteSpan: Codable, Equatable {

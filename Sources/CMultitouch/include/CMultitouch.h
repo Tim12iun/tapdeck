@@ -26,4 +26,8 @@ void TDMultitouchStop(void);
 /// 1 = built into the Mac, 0 = external (Magic Trackpad), -1 = unknown.
 int32_t TDMultitouchDeviceIsBuiltIn(int32_t device);
 
+/// Fires the trackpad's haptic motor. `pattern` is a system actuation ID (1 light, 3 medium, 5 strong).
+/// Returns 0 on success, negative when the device has no actuator or it could not be opened.
+int32_t TDHapticActuate(int32_t device, int32_t pattern);
+
 #endif

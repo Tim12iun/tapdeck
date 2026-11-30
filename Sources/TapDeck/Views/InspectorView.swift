@@ -151,6 +151,21 @@ struct InspectorView: View {
                           display: "\(app.velocity.fixed)")
             }
 
+            InspectorRow(label: "Haptik beim Anschlag") {
+                HStack(spacing: Space.xs) {
+                    Picker("Haptik", selection: $app.settings.haptics) {
+                        ForEach(HapticMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                    Button("Testen") { app.testHaptic() }
+                        .buttonStyle(DeckButtonStyle())
+                }
+            }
+
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack {
                     Text("Letzter Anschlag")

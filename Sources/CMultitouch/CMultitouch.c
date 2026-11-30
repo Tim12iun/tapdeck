@@ -37,6 +37,12 @@ static void (*sUnregister)(MTDeviceRef, MTContactCallback);
 static void (*sDeviceStart)(MTDeviceRef, int);
 static void (*sDeviceStop)(MTDeviceRef);
 static bool (*sIsBuiltIn)(MTDeviceRef);
+static int (*sGetDeviceID)(MTDeviceRef, uint64_t *);
+static CFTypeRef (*sActuatorCreate)(uint64_t);
+static int (*sActuatorOpen)(CFTypeRef);
+static int (*sActuatorClose)(CFTypeRef);
+static int (*sActuatorActuate)(CFTypeRef, int32_t, uint32_t, float, float);
+static CFTypeRef sActuators[TD_MAX_DEVICES];
 
 static CFArrayRef sDeviceList = NULL;
 static MTDeviceRef sDevices[TD_MAX_DEVICES];
@@ -82,6 +88,11 @@ int32_t TDMultitouchStart(TDFrameCallback callback, void *context) {
     sDeviceStart = dlsym(lib, "MTDeviceStart");
     sDeviceStop = dlsym(lib, "MTDeviceStop");
     sIsBuiltIn = dlsym(lib, "MTDeviceIsBuiltIn");
+    sGetDeviceID = dlsym(lib, "MTDeviceGetDeviceID");
+    sActuatorCreate = dlsym(lib, "MTActuatorCreateFromDeviceID");
+    sActuatorOpen = dlsym(lib, "MTActuatorOpen");
+    sActuatorClose = dlsym(lib, "MTActuatorClose");
+    sActuatorActuate = dlsym(lib, "MTActuatorActuate");
     if (!sCreateList || !sRegister || !sDeviceStart) return -2;
 
     CFArrayRef list = sCreateList();
@@ -96,6 +107,19 @@ int32_t TDMultitouchStart(TDFrameCallback callback, void *context) {
     for (CFIndex i = 0; i < n && sDeviceCount < TD_MAX_DEVICES; i++) {
         MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(list, i);
         if (!device) continue;
+        // Haptic motor of this trackpad, if it has one.
+        sActuators[sDeviceCount] = NULL;
+        if (sGetDeviceID && sActuatorCreate && sActuatorOpen && sActuatorActuate) {
+            uint64_t deviceID = 0;
+            if (sGetDeviceID(device, &deviceID) == 0 && deviceID != 0) {
+                CFTypeRef actuator = sActuatorCreate(deviceID);
+                if (actuator && sActuatorOpen(actuator) == 0) {
+                    sActuators[sDeviceCount] = actuator;
+                } else if (actuator) {
+                    CFRelease(actuator);
+                }
+            }
+        }
         sDevices[sDeviceCount++] = device;
         sRegister(device, frameCallback);
         sDeviceStart(device, 0);
@@ -108,6 +132,11 @@ void TDMultitouchStop(void) {
     for (int32_t i = 0; i < sDeviceCount; i++) {
         if (sUnregister) sUnregister(sDevices[i], frameCallback);
         if (sDeviceStop) sDeviceStop(sDevices[i]);
+        if (sActuators[i]) {
+            if (sActuatorClose) sActuatorClose(sActuators[i]);
+            CFRelease(sActuators[i]);
+            sActuators[i] = NULL;
+        }
     }
     sCallback = NULL;
     sContext = NULL;
@@ -119,4 +148,9 @@ void TDMultitouchStop(void) {
 int32_t TDMultitouchDeviceIsBuiltIn(int32_t device) {
     if (!sIsBuiltIn || device < 0 || device >= sDeviceCount) return -1;
     return sIsBuiltIn(sDevices[device]) ? 1 : 0;
+}
+
+int32_t TDHapticActuate(int32_t device, int32_t pattern) {
+    if (device < 0 || device >= sDeviceCount || !sActuators[device] || !sActuatorActuate) return -1;
+    return sActuatorActuate(sActuators[device], pattern, 0, 0.0f, 2.0f) == 0 ? 0 : -2;
 }

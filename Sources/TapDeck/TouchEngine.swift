@@ -12,6 +12,7 @@ struct TouchDot: Identifiable, Equatable {
 struct EngineConfig {
     var mode: PlayMode
     var input: InputDevice
+    var haptics: HapticMode
     var fx: FXSettings
     var layout: PadLayout
     var velocity: VelocitySettings
@@ -170,6 +171,18 @@ final class TouchEngine {
         midi.send([0xB0 | channel, UInt8(cc), UInt8(current >= 0 ? current : 64)])
     }
 
+    /// Fires the haptic motor of every trackpad once. Returns false when none responded.
+    func testHaptic(pattern: Int32) -> Bool {
+        lock.lock()
+        let count = deviceCount
+        lock.unlock()
+        var worked = false
+        for i in 0..<count where TDHapticActuate(Int32(i), pattern) == 0 {
+            worked = true
+        }
+        return worked
+    }
+
     // MARK: - Modulation mode
 
     /// Must be called with the lock held.
@@ -241,11 +254,14 @@ final class TouchEngine {
         return min(1, max(0, max(size, pressure) * sensitivity))
     }
 
-    private func fire(_ a: inout Active, now: Double, finished: inout [[NoteSpan]]) {
+    private func fire(_ a: inout Active, device: Int, now: Double, finished: inout [[NoteSpan]]) {
         a.velocity = config.velocity.velocity(strength: a.peak)
         a.fired = true
         lastVelocity = a.velocity
         midi.noteOn(a.note, velocity: a.velocity, channel: a.channel)
+        if let pattern = config.haptics.pattern(velocity: a.velocity) {
+            _ = TDHapticActuate(Int32(device), pattern)
+        }
         if let phrase = capture.noteOn(note: a.note, velocity: a.velocity, time: now) {
             finished.append(phrase)
         }
@@ -310,7 +326,7 @@ final class TouchEngine {
                 a.peak = max(a.peak, s)
                 if !a.fired {
                     if (now - a.startTime) * 1000 >= velocitySettings.senseMs {
-                        fire(&a, now: now, finished: &finished)
+                        fire(&a, device: device, now: now, finished: &finished)
                     }
                 } else if config.aftertouch {
                     let p = Int(min(1, max(0, Double(touch.pressure) / TouchEngine.pressureFull)) * 127)
@@ -326,7 +342,7 @@ final class TouchEngine {
                 var a = Active(padIndex: index, note: config.layout.pads[index].note, channel: channel,
                                startTime: now, peak: s, fired: false, velocity: 0, lastPressure: 0)
                 if !velocitySettings.dynamic || velocitySettings.senseMs <= 0 {
-                    fire(&a, now: now, finished: &finished)
+                    fire(&a, device: device, now: now, finished: &finished)
                 }
                 active[key] = a
             }
@@ -338,7 +354,7 @@ final class TouchEngine {
             guard var a = active.removeValue(forKey: key) else { continue }
             if !a.fired {
                 // A tap shorter than the measuring window still has to sound.
-                fire(&a, now: now, finished: &finished)
+                fire(&a, device: device, now: now, finished: &finished)
             }
             midi.noteOff(a.note, channel: a.channel)
             capture.noteOff(note: a.note, time: now)

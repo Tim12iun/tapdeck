@@ -157,6 +157,7 @@ final class AppState: ObservableObject {
         EngineConfig(
             mode: s.mode,
             input: s.inputDevice,
+            haptics: s.haptics,
             fx: s.fx,
             layout: s.mode == .drums ? s.drumLayout : s.padLayout,
             velocity: s.mode == .drums ? s.drumVelocity : s.padVelocity,
@@ -251,6 +252,15 @@ final class AppState: ObservableObject {
         let index = selectedPad ?? 0
         let note = layout.pads.indices.contains(index) ? layout.pads[index].note : 36
         engine.audition(note: note)
+    }
+
+    // MARK: - Haptics
+
+    func testHaptic() {
+        let pattern = settings.haptics.pattern(velocity: 100) ?? 3
+        if !engine.testHaptic(pattern: pattern) {
+            showToast("Dieses Trackpad hat keine ansteuerbare Haptik")
+        }
     }
 
     // MARK: - Input device
