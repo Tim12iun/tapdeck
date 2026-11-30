@@ -20,7 +20,7 @@ struct TopBar: View {
             Spacer(minLength: Space.s)
 
             // Fixed width, so a changing message never pushes the buttons around.
-            StatusPill(text: statusText, isProblem: !(app.midiAvailable && app.touchAvailable))
+            StatusPill(text: statusText, isProblem: !(app.midiAvailable && app.touchAvailable) || app.touchBlocked)
                 .frame(width: 168, alignment: .leading)
                 .help("MIDI-Port „\(AppState.portName)“. „Bereit“ erscheint, sobald das Trackpad eine Berührung gemeldet hat.")
 
@@ -41,8 +41,9 @@ struct TopBar: View {
             .buttonStyle(DeckButtonStyle())
             .disabled(app.armed)
             .help("Einrichtung und Diagnose")
-            .popover(isPresented: $showSetup, arrowEdge: .bottom) {
-                SetupGuide()
+            // A sheet stays inside the window and scrolls, whatever the window's size.
+            .sheet(isPresented: $showSetup) {
+                SetupGuide(onClose: { showSetup = false })
                     .environmentObject(app)
                     .environmentObject(updater)
             }
@@ -78,6 +79,7 @@ struct TopBar: View {
     private var statusText: String {
         if !app.midiAvailable { return "MIDI-Port nicht verfügbar" }
         if !app.touchAvailable { return "Kein Trackpad gefunden" }
+        if app.touchBlocked { return "Erlaubnis fehlt, siehe ?" }
         return app.sensorSeen ? "Bereit" : "Trackpad antippen"
     }
 }
@@ -107,6 +109,7 @@ struct StatusPill: View {
 struct SetupGuide: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var updater: Updater
+    var onClose: () -> Void = {}
 
     private let steps: [(String, String)] = [
         ("MIDI-Eingang einschalten", "Ableton: Einstellungen, Link/Tempo/MIDI. Beim Eingang „TapDeck“ den Haken bei „Track“ setzen. Das ist nur einmal nötig."),
@@ -115,10 +118,66 @@ struct SetupGuide: View {
         ("Für Modulation", "Beim Eingang „TapDeck“ zusätzlich „Remote“ anhaken. Dann MIDI-Map einschalten (⌘M), einen Regler anklicken und in TapDeck bei der Quelle „Senden“ drücken."),
     ]
 
+    private func permissionRow(_ title: String, _ detail: String, granted: Bool, action: @escaping () -> Void) -> some View {
+        HStack(alignment: .top, spacing: Space.m) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(title): \(granted ? "erlaubt" : "fehlt")")
+                    .font(TextStyle.label)
+                    .foregroundColor(granted ? Theme.textPrimary : Theme.danger)
+                Text(detail)
+                    .font(TextStyle.caption)
+                    .foregroundColor(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Erlauben", action: action)
+                .buttonStyle(DeckButtonStyle())
+                .disabled(granted)
+        }
+    }
+
     var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Einrichtung")
+                    .font(TextStyle.title)
+                    .foregroundColor(Theme.textPrimary)
+                Spacer()
+                Button("Fertig", action: onClose)
+                    .buttonStyle(DeckButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, Space.xl)
+            .padding(.vertical, Space.l)
+
+            Divider().overlay(Theme.stroke)
+
+            ScrollView {
+                content
+                    .padding(Space.xl)
+            }
+        }
+        .frame(width: 440, height: 480)
+        .background(Theme.surface)
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: Space.l) {
-            Text("Einrichtung in Ableton")
-                .font(TextStyle.title)
+            VStack(alignment: .leading, spacing: Space.m) {
+                Text("ERLAUBNIS IN MACOS")
+                    .font(TextStyle.section)
+                    .kerning(0.6)
+                    .foregroundColor(Theme.textTertiary)
+                permissionRow("Eingabeüberwachung", "Damit die App die Finger auf dem Trackpad lesen darf. Danach die App einmal neu starten.",
+                              granted: app.inputMonitoring) { app.requestInputMonitoring() }
+                permissionRow("Bedienungshilfen", "Nur nötig, wenn die Maus im Spielmodus frei bleiben soll.",
+                              granted: app.accessibility) { app.requestAccessibility() }
+            }
+
+            Divider().overlay(Theme.stroke)
+
+            Text("In Ableton")
+                .font(TextStyle.label)
                 .foregroundColor(Theme.textPrimary)
 
             ForEach(0..<steps.count, id: \.self) { i in
@@ -180,8 +239,6 @@ struct SetupGuide: View {
                     .buttonStyle(DeckButtonStyle())
             }
         }
-        .padding(Space.xl)
-        .frame(width: 360)
-        .background(Theme.surface)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
