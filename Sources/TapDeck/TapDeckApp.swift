@@ -18,6 +18,11 @@ struct TapDeckApp: App {
     @StateObject private var app = AppState()
     @StateObject private var updater = Updater()
 
+    init() {
+        // `--selftest` checks MIDI and trackpad without the window and quits.
+        SelfTest.runIfRequested()
+    }
+
     var body: some Scene {
         WindowGroup("TapDeck") {
             ContentView()

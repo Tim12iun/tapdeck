@@ -98,43 +98,60 @@ struct NoteCard: View {
     }
 }
 
-/// One pad on the surface. While the layout is being edited it can be dragged and resized;
-/// positions snap to a fine grid and never cover another pad.
+/// One pad on the surface. While the layout is being edited it can be dragged, and resized at every
+/// corner; positions snap to a fine grid, and neighbours give way to a pad that grows.
 struct PadTile: View {
     @EnvironmentObject var app: AppState
     var pad: Pad
     var area: CGSize
     var gap: CGFloat
 
-    @State private var start: Pad?
+    /// The layout as it was when the current drag began.
+    @State private var start: PadLayout?
 
-    private let minW = 2.0 / Double(PadLayout.stepsX)
-    private let minH = 2.0 / Double(PadLayout.stepsY)
+    private enum Corner: CaseIterable {
+        case topLeft, topRight, bottomLeft, bottomRight
+
+        var alignment: Alignment {
+            switch self {
+            case .topLeft: return .topLeading
+            case .topRight: return .topTrailing
+            case .bottomLeft: return .bottomLeading
+            case .bottomRight: return .bottomTrailing
+            }
+        }
+        var isRight: Bool { self == .topRight || self == .bottomRight }
+        var isTop: Bool { self == .topLeft || self == .topRight }
+    }
 
     var body: some View {
         let width = max(8, CGFloat(pad.w) * area.width - gap)
         let height = max(8, CGFloat(pad.h) * area.height - gap)
         let centerX = CGFloat(pad.x + pad.w / 2) * area.width
         let centerY = CGFloat(1 - pad.y - pad.h / 2) * area.height
+        let selected = app.editingLayout ? app.editSelection.contains(pad.id) : app.selectedPad == pad.id
 
-        PadCell(pad: pad,
-                isSelected: !app.armed && app.selectedPad == pad.id,
-                velocity: app.hits[pad.id])
-            .overlay(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(Theme.accent)
-                    .frame(width: 14, height: 14)
-                    .padding(4)
-                    .contentShape(Rectangle())
-                    .gesture(resizeGesture)
-                    .opacity(app.editingLayout ? 1 : 0)
-                    .allowsHitTesting(app.editingLayout)
-                    .help("Ziehen, um die Größe zu ändern")
-            }
+        PadCell(pad: pad, isSelected: !app.armed && selected, velocity: app.hits[pad.id])
+            .overlay(alignment: .topLeading) { handle(.topLeft) }
+            .overlay(alignment: .topTrailing) { handle(.topRight) }
+            .overlay(alignment: .bottomLeading) { handle(.bottomLeft) }
+            .overlay(alignment: .bottomTrailing) { handle(.bottomRight) }
             .frame(width: width, height: height)
             .onTapGesture { app.select(pad.id) }
             .gesture(moveGesture, including: app.editingLayout ? .all : .subviews)
             .position(x: centerX, y: centerY)
+    }
+
+    private func handle(_ corner: Corner) -> some View {
+        RoundedRectangle(cornerRadius: 3)
+            .fill(Theme.accent)
+            .frame(width: 12, height: 12)
+            .padding(4)
+            .contentShape(Rectangle())
+            .gesture(resizeGesture(corner))
+            .opacity(app.editingLayout ? 1 : 0)
+            .allowsHitTesting(app.editingLayout)
+            .help("Ziehen, um die Größe zu ändern")
     }
 
     private func snap(_ value: Double, _ steps: Int) -> Double {
@@ -144,31 +161,51 @@ struct PadTile: View {
     private var moveGesture: some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .global)
             .onChanged { value in
-                let from = begin()
+                guard let (from, _) = begin() else { return }
                 let x = min(1 - from.w, max(0, snap(from.x + Double(value.translation.width / area.width), PadLayout.stepsX)))
                 let y = min(1 - from.h, max(0, snap(from.y - Double(value.translation.height / area.height), PadLayout.stepsY)))
-                app.placePad(pad.id, x: x, y: y, w: from.w, h: from.h)
+                app.movePad(pad.id, x: x, y: y)
             }
             .onEnded { _ in start = nil }
     }
 
-    /// The handle sits at the lower right corner: the left and top edges stay where they are.
-    private var resizeGesture: some Gesture {
+    /// The dragged corner follows the pointer, the opposite corner stays where it is.
+    private func resizeGesture(_ corner: Corner) -> some Gesture {
         DragGesture(minimumDistance: 1, coordinateSpace: .global)
             .onChanged { value in
-                let from = begin()
-                let right = min(1, max(from.x + minW, snap(from.x + from.w + Double(value.translation.width / area.width), PadLayout.stepsX)))
-                let top = from.y + from.h
-                let bottom = max(0, min(top - minH, snap(from.y - Double(value.translation.height / area.height), PadLayout.stepsY)))
-                app.placePad(pad.id, x: from.x, y: bottom, w: right - from.x, h: top - bottom)
+                guard let (from, layout) = begin() else { return }
+                let dx = Double(value.translation.width / area.width)
+                let dy = -Double(value.translation.height / area.height)
+                var left = from.x
+                var right = from.x + from.w
+                var bottom = from.y
+                var top = from.y + from.h
+                if corner.isRight {
+                    right = min(1, max(left + PadLayout.minW, snap(right + dx, PadLayout.stepsX)))
+                } else {
+                    left = max(0, min(right - PadLayout.minW, snap(left + dx, PadLayout.stepsX)))
+                }
+                if corner.isTop {
+                    top = min(1, max(bottom + PadLayout.minH, snap(top + dy, PadLayout.stepsY)))
+                } else {
+                    bottom = max(0, min(top - PadLayout.minH, snap(bottom + dy, PadLayout.stepsY)))
+                }
+                app.resizePad(pad.id, in: layout, x: left, y: bottom, w: right - left, h: top - bottom)
             }
             .onEnded { _ in start = nil }
     }
 
-    private func begin() -> Pad {
-        if let start = start { return start }
-        start = pad
-        app.selectedPad = pad.id
-        return pad
+    /// The pad and the whole layout as they were when the drag began.
+    private func begin() -> (Pad, PadLayout)? {
+        let layout: PadLayout
+        if let existing = start {
+            layout = existing
+        } else {
+            layout = app.layout
+            start = layout
+            app.beginEditing(pad.id)
+        }
+        guard layout.pads.indices.contains(pad.id) else { return nil }
+        return (layout.pads[pad.id], layout)
     }
 }

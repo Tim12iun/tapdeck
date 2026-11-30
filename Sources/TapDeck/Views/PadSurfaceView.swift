@@ -65,12 +65,22 @@ struct PadSurfaceView: View {
                 .disabled(!app.editingLayout)
                 .help("Feld hinzufügen")
 
-                Button(action: { app.deleteSelectedPad() }) {
+                Button("Verbinden") { app.mergeSelectedPads() }
+                    .buttonStyle(DeckButtonStyle())
+                    .disabled(!app.editingLayout || app.editSelection.count < 2)
+                    .help("Macht aus den ausgewählten Feldern ein großes. Erst die Felder nacheinander anklicken.")
+
+                Button("Teilen") { app.splitSelectedPad() }
+                    .buttonStyle(DeckButtonStyle())
+                    .disabled(!app.editingLayout || app.editSelection.count != 1)
+                    .help("Teilt das ausgewählte Feld in zwei Hälften")
+
+                Button(action: { app.deleteSelectedPads() }) {
                     Image(systemName: "trash").frame(width: 16)
                 }
                 .buttonStyle(DeckButtonStyle())
-                .disabled(!app.editingLayout || app.layout.pads.count <= 1)
-                .help("Ausgewähltes Feld löschen (⌘Z holt es zurück)")
+                .disabled(!app.editingLayout || app.editSelection.isEmpty || app.editSelection.count >= app.layout.pads.count)
+                .help("Ausgewählte Felder löschen (⌘Z holt sie zurück)")
 
                 Text(hint)
                     .font(TextStyle.caption)
@@ -102,7 +112,7 @@ struct PadSurfaceView: View {
             return "Noten und Controller werden erst nach „Spielen“ (⌘↩) gesendet  ·  bis zu zwei Finger steuern X, Y und Druck"
         }
         if app.editingLayout {
-            return "Feld ziehen zum Verschieben  ·  an der orangen Ecke ziehen für die Größe"
+            return "Feld ziehen: verschieben  ·  Ecke ziehen: Größe, Nachbarn weichen aus  ·  mehrere anklicken: verbinden"
         }
         return "Pad anklicken: Note wählen und vorhören  ·  gespielt wird erst nach „Spielen“ (⌘↩)"
     }

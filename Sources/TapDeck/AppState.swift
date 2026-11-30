@@ -22,6 +22,8 @@ final class AppState: ObservableObject {
     @Published var pickerOpen = false
     /// Pads can be moved, resized, added and removed on the surface.
     @Published var editingLayout = false
+    /// The pads picked while editing the layout; several can be joined or deleted together.
+    @Published var editSelection: Set<Int> = []
     /// Layouts the user saved under a name, shared by both pad modes.
     @Published var savedLayouts: [PadLayout] = []
     @Published var armed = false
@@ -230,6 +232,7 @@ final class AppState: ObservableObject {
         if let selected = selectedPad, selected >= layout.pads.count {
             selectedPad = layout.pads.isEmpty ? nil : 0
         }
+        if editSelection.contains(where: { $0 >= layout.pads.count }) { editSelection = [] }
     }
 
     private func persist() {
@@ -284,7 +287,12 @@ final class AppState: ObservableObject {
     func select(_ index: Int) {
         guard layout.pads.indices.contains(index) else { return }
         selectedPad = index
-        if !editingLayout { pickerOpen = true }
+        if editingLayout {
+            // While editing, a click adds a pad to the selection or takes it out again.
+            if editSelection.contains(index) { editSelection.remove(index) } else { editSelection.insert(index) }
+        } else {
+            pickerOpen = true
+        }
         engine.audition(note: layout.pads[index].note)
     }
 
@@ -336,37 +344,72 @@ final class AppState: ObservableObject {
     func toggleLayoutEditing() {
         editingLayout.toggle()
         pickerOpen = false
+        editSelection = []
     }
 
-    /// Moves or resizes a pad. Positions that leave the trackpad or cover another pad are ignored.
-    func placePad(_ index: Int, x: Double, y: Double, w: Double, h: Double) {
+    /// Called when a drag starts on a pad: that pad alone becomes the selection.
+    func beginEditing(_ index: Int) {
+        selectedPad = index
+        editSelection = [index]
+    }
+
+    /// Moves a pad. Positions that leave the trackpad or cover another pad are ignored.
+    func movePad(_ index: Int, x: Double, y: Double) {
         var l = layout
-        guard l.pads.indices.contains(index), l.fits(x: x, y: y, w: w, h: h, ignoring: index) else { return }
+        guard l.pads.indices.contains(index) else { return }
         let p = l.pads[index]
-        guard p.x != x || p.y != y || p.w != w || p.h != h else { return }
+        guard p.x != x || p.y != y, l.fits(x: x, y: y, w: p.w, h: p.h, ignoring: index) else { return }
         l.pads[index].x = x
         l.pads[index].y = y
-        l.pads[index].w = w
-        l.pads[index].h = h
         layout = l
+    }
+
+    /// Resizes a pad, starting from the layout as it was when the drag began, so neighbours that
+    /// gave way get their room back when the pad is dragged smaller again.
+    func resizePad(_ index: Int, in start: PadLayout, x: Double, y: Double, w: Double, h: Double) {
+        guard let placed = start.placing(index, x: x, y: y, w: w, h: h), placed != layout else { return }
+        layout = placed
     }
 
     func addPad() {
         var l = layout
         if let index = l.addPad() {
             layout = l
-            selectedPad = index
+            beginEditing(index)
         } else {
             showToast("Kein Platz frei, erst ein Feld kleiner ziehen")
         }
     }
 
-    func deleteSelectedPad() {
-        guard let index = selectedPad, layout.pads.count > 1 else { return }
+    /// Deletes every selected pad; at least one pad always remains.
+    func deleteSelectedPads() {
         var l = layout
-        l.removePad(index)
+        let chosen = editSelection.filter { l.pads.indices.contains($0) }.sorted(by: >)
+        guard !chosen.isEmpty, chosen.count < l.pads.count else { return }
+        for index in chosen { l.removePad(index) }
         layout = l
-        selectedPad = min(index, l.pads.count - 1)
+        editSelection = []
+        selectedPad = min(chosen.last ?? 0, l.pads.count - 1)
+    }
+
+    func mergeSelectedPads() {
+        guard let merged = layout.merging(editSelection) else {
+            showToast("Dazwischen liegt ein Feld, das nicht ausweichen kann")
+            return
+        }
+        let keep = editSelection.min() ?? 0
+        layout = merged
+        beginEditing(keep)
+    }
+
+    func splitSelectedPad() {
+        guard editSelection.count == 1, let index = editSelection.first else { return }
+        var l = layout
+        if l.splitPad(index, aspect: 1.55) != nil {
+            layout = l
+        } else {
+            showToast("Das Feld ist zum Teilen zu klein")
+        }
     }
 
     func hasSavedLayout(named name: String) -> Bool {
@@ -445,6 +488,7 @@ final class AppState: ObservableObject {
             "TapDeck \(version)",
             "macOS \(os)",
             "MIDI-Port: \(midiAvailable ? "aktiv" : "nicht verfügbar")",
+            "MIDI gesendet: \(midi.sentCount) Nachrichten, letzte Antwort \(midi.lastStatus)",
             "Trackpads: \(deviceSummary)",
             "Berührung empfangen: \(sensorSeen ? "ja" : "nein")",
             sensorReport,
