@@ -35,7 +35,8 @@ typedef int (*MTContactCallback)(MTDeviceRef, MTTouch *, int, double, int);
 static CFArrayRef (*sCreateList)(void);
 static void (*sRegister)(MTDeviceRef, MTContactCallback);
 static void (*sUnregister)(MTDeviceRef, MTContactCallback);
-static void (*sDeviceStart)(MTDeviceRef, int);
+static int (*sDeviceStart)(MTDeviceRef, int);
+static bool (*sIsRunning)(MTDeviceRef);
 static void (*sDeviceStop)(MTDeviceRef);
 static bool (*sIsBuiltIn)(MTDeviceRef);
 static int (*sGetDeviceID)(MTDeviceRef, uint64_t *);
@@ -51,11 +52,14 @@ static int32_t sActuatorCount = 0;
 static CFArrayRef sDeviceList = NULL;
 static MTDeviceRef sDevices[TD_MAX_DEVICES];
 static int32_t sDeviceCount = 0;
+static int32_t sStartResult[TD_MAX_DEVICES];
+static volatile int64_t sFrameCount = 0;
 static TDFrameCallback sCallback = NULL;
 static void *sContext = NULL;
 
 static int frameCallback(MTDeviceRef device, MTTouch *data, int n, double timestamp, int frame) {
     (void)timestamp; (void)frame;
+    sFrameCount++;
     TDFrameCallback cb = sCallback;
     if (!cb) return 0;
 
@@ -136,6 +140,7 @@ int32_t TDMultitouchStart(TDFrameCallback callback, void *context) {
     sDeviceStart = dlsym(lib, "MTDeviceStart");
     sDeviceStop = dlsym(lib, "MTDeviceStop");
     sIsBuiltIn = dlsym(lib, "MTDeviceIsBuiltIn");
+    sIsRunning = dlsym(lib, "MTDeviceIsRunning");
     sGetDeviceID = dlsym(lib, "MTDeviceGetDeviceID");
     sActuatorCreate = dlsym(lib, "MTActuatorCreateFromDeviceID");
     sActuatorOpen = dlsym(lib, "MTActuatorOpen");
@@ -157,9 +162,9 @@ int32_t TDMultitouchStart(TDFrameCallback callback, void *context) {
     for (CFIndex i = 0; i < n && sDeviceCount < TD_MAX_DEVICES; i++) {
         MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(list, i);
         if (!device) continue;
-        sDevices[sDeviceCount++] = device;
         sRegister(device, frameCallback);
-        sDeviceStart(device, 0);
+        sStartResult[sDeviceCount] = sDeviceStart(device, 0);
+        sDevices[sDeviceCount++] = device;
     }
     openActuators();
     return sDeviceCount;
@@ -231,4 +236,18 @@ uint64_t TDEventSenderID(void *cgEvent) {
     uint64_t result = senderID(hidEvent);
     CFRelease(hidEvent);
     return result;
+}
+
+int64_t TDMultitouchFrameCount(void) {
+    return sFrameCount;
+}
+
+int32_t TDMultitouchStartResult(int32_t device) {
+    if (device < 0 || device >= sDeviceCount) return -1;
+    return sStartResult[device];
+}
+
+int32_t TDMultitouchIsRunning(int32_t device) {
+    if (!sIsRunning || device < 0 || device >= sDeviceCount) return -1;
+    return sIsRunning(sDevices[device]) ? 1 : 0;
 }

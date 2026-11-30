@@ -1,3 +1,5 @@
+import CMultitouch
+import IOKit.hid
 import AppKit
 import Combine
 import QuartzCore
@@ -31,6 +33,9 @@ final class AppState: ObservableObject {
     /// true once the trackpad has actually delivered a touch.
     @Published var sensorSeen = false
     @Published var deviceSummary = ""
+    /// macOS permission "Input Monitoring"; without it newer systems deliver no touches.
+    @Published var inputMonitoring = false
+    @Published var accessibility = false
     /// Play mode without a frozen pointer: the external trackpad was detached from the pointer instead.
     @Published var pointerFree = false
     @Published var midiAvailable = false
@@ -44,6 +49,11 @@ final class AppState: ObservableObject {
     private var keyMonitor: Any?
     private let seizer = PointerSeizer()
     private let pointerTap = PointerTap()
+    private let hotKey = GlobalHotKey()
+    /// The system-wide shortcut that switches play mode, shown as text. Empty when none is set.
+    @Published var hotKeyLabel = ""
+    /// true while the next key press is taken as the new shortcut.
+    @Published var recordingHotKey = false
     /// Result of the last attempt to lock only the trackpad, for the diagnostics.
     private var pointerLockNote = "noch nicht versucht"
     private var clicksMuted = false
@@ -69,7 +79,7 @@ final class AppState: ObservableObject {
     init() {
         var loaded = AppSettings()
         if let data = UserDefaults.standard.data(forKey: AppState.settingsKey),
-           let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
+           let decoded = AppState.decodeSettings(data) {
             loaded = decoded
         }
         settings = loaded
@@ -99,9 +109,24 @@ final class AppState: ObservableObject {
         }
         touchAvailable = engine.start()
         updateDeviceSummary()
+        refreshPermissions()
+        // Shows the system's own question once; afterwards the setup window explains what is missing.
+        if !inputMonitoring { _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) }
+
+        hotKey.onPress = { [weak self] in self?.toggleArmed() }
+        let defaults = UserDefaults.standard
+        if let label = defaults.string(forKey: "hotkey.label"), !label.isEmpty {
+            let flags = NSEvent.ModifierFlags(rawValue: UInt(defaults.integer(forKey: "hotkey.modifiers")))
+            if hotKey.register(keyCode: defaults.integer(forKey: "hotkey.code"), modifiers: flags) { hotKeyLabel = label }
+        }
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self = self, self.armed else { return event }
+            guard let self = self else { return event }
+            if self.recordingHotKey {
+                self.finishHotKeyRecording(with: event)
+                return nil
+            }
+            guard self.armed else { return event }
             switch event.keyCode {
             case 53: // Esc
                 self.disarm()
@@ -137,6 +162,7 @@ final class AppState: ObservableObject {
         })
         observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
             self?.applyPin()
+            self?.refreshPermissions()
         })
         observers.append(center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             self?.disarm()
@@ -337,6 +363,8 @@ final class AppState: ObservableObject {
             "MIDI-Port: \(midiAvailable ? "aktiv" : "nicht verfügbar")",
             "Trackpads: \(deviceSummary)",
             "Berührung empfangen: \(sensorSeen ? "ja" : "nein")",
+            sensorReport,
+            "Eingabeüberwachung: \(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted ? "erlaubt" : "nicht erlaubt")",
             String(format: "Sensor zuletzt: Fläche %.2f, Druck %.0f", rawSize, rawPressure),
             hapticSummary,
             "Eingabegerät: \(settings.inputDevice.title)",
@@ -346,6 +374,86 @@ final class AppState: ObservableObject {
             "Zeiger-Ereignisse: \(pointerTap.stats.droppedByDevice) per Gerät gesperrt, \(pointerTap.stats.droppedByTouch) per Berührung gesperrt, \(pointerTap.stats.passed) durchgelassen, Absender erkannt: \(pointerTap.stats.senderKnown ? "ja" : "nein")",
             "Haptik: \(settings.haptics.title), \(settings.hapticTrigger.title)",
         ].joined(separator: "\n")
+    }
+
+    // MARK: - Settings and shortcut
+
+    /// Reads saved settings even when a newer version added fields, instead of falling back to defaults.
+    private static func decodeSettings(_ data: Data) -> AppSettings? {
+        if let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) { return decoded }
+        guard let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let base = try? JSONEncoder().encode(AppSettings()),
+              var merged = try? JSONSerialization.jsonObject(with: base) as? [String: Any] else { return nil }
+        for (key, value) in saved { merged[key] = value }
+        guard let combined = try? JSONSerialization.data(withJSONObject: merged) else { return nil }
+        return try? JSONDecoder().decode(AppSettings.self, from: combined)
+    }
+
+    func toggleHotKeyRecording() {
+        recordingHotKey.toggle()
+    }
+
+    private func finishHotKeyRecording(with event: NSEvent) {
+        recordingHotKey = false
+        if event.keyCode == 53 { return } // Esc keeps the old shortcut
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard flags.contains(.command) || flags.contains(.option) || flags.contains(.control) else {
+            showToast("Bitte mit ⌘, ⌥ oder ⌃ kombinieren")
+            return
+        }
+        guard hotKey.register(keyCode: Int(event.keyCode), modifiers: flags) else {
+            clearHotKey()
+            showToast("Dieses Kürzel ist schon vergeben")
+            return
+        }
+        hotKeyLabel = GlobalHotKey.label(for: event)
+        let defaults = UserDefaults.standard
+        defaults.set(hotKeyLabel, forKey: "hotkey.label")
+        defaults.set(Int(event.keyCode), forKey: "hotkey.code")
+        defaults.set(Int(flags.rawValue), forKey: "hotkey.modifiers")
+    }
+
+    func clearHotKey() {
+        hotKey.clear()
+        hotKeyLabel = ""
+        UserDefaults.standard.removeObject(forKey: "hotkey.label")
+    }
+
+    // MARK: - Permissions
+
+    func refreshPermissions() {
+        let listen = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+        let trusted = PointerTap.trusted
+        if listen != inputMonitoring { inputMonitoring = listen }
+        if trusted != accessibility { accessibility = trusted }
+    }
+
+    func requestInputMonitoring() {
+        _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+        openPrivacyPane("Privacy_ListenEvent")
+    }
+
+    func requestAccessibility() {
+        PointerTap.requestTrust()
+        openPrivacyPane("Privacy_Accessibility")
+    }
+
+    private func openPrivacyPane(_ anchor: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// The trackpad was found but stays silent and the permission is missing: that is the likely reason.
+    var touchBlocked: Bool { touchAvailable && !sensorSeen && !inputMonitoring }
+
+    private var sensorReport: String {
+        let frames = TDMultitouchFrameCount()
+        var parts: [String] = []
+        for i in 0..<engine.deviceCount {
+            parts.append("Gerät \(i + 1): Start \(TDMultitouchStartResult(Int32(i))), läuft \(TDMultitouchIsRunning(Int32(i)))")
+        }
+        return "Sensor-Daten: \(frames) Pakete" + (parts.isEmpty ? "" : ", " + parts.joined(separator: ", "))
     }
 
     func copyDiagnostics(version: String) {
@@ -419,6 +527,11 @@ final class AppState: ObservableObject {
 
     func arm() {
         guard !armed else { return }
+        // A trackpad connected after launch is picked up here, without a separate search button.
+        if !touchAvailable || !sensorSeen {
+            touchAvailable = engine.restart()
+            updateDeviceSummary()
+        }
         guard touchAvailable else {
             showToast("Kein Trackpad gefunden")
             return

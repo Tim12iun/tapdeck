@@ -40,4 +40,10 @@ int32_t TDHapticActuatorCount(void);
 /// Registry ID of the HID service that produced a CGEvent (pass the CGEventRef), 0 when the system does not tell.
 uint64_t TDEventSenderID(void *cgEvent);
 
+/// Sensor frames received since launch, with or without fingers. 0 means macOS delivers nothing at all.
+int64_t TDMultitouchFrameCount(void);
+/// What the system answered when the device was started (0 = fine), and whether it reports itself as running (1/0, -1 unknown).
+int32_t TDMultitouchStartResult(int32_t device);
+int32_t TDMultitouchIsRunning(int32_t device);
+
 #endif

@@ -263,32 +263,47 @@ struct InspectorView: View {
     // MARK: Input
 
     private var inputSection: some View {
-        InspectorSection(title: "Eingabegerät", expandedByDefault: false) {
+        InspectorSection(title: "Trackpad und Spielen", expandedByDefault: false) {
             SegmentPicker(options: InputDevice.allCases.map { (value: $0, title: $0.short) },
                           selection: $app.settings.inputDevice)
 
-            HStack {
-                Text(app.deviceSummary)
-                    .font(TextStyle.caption)
-                    .foregroundColor(Theme.textSecondary)
-                Spacer()
-                Button("Neu suchen") { app.rescanDevices() }
-                    .buttonStyle(DeckButtonStyle())
-            }
+            Text(app.deviceSummary)
+                .font(TextStyle.caption)
+                .foregroundColor(Theme.textSecondary)
 
-            Toggle("Im Spielmodus nur das Trackpad sperren", isOn: Binding(
+            Toggle("Maus bleibt im Spielmodus frei", isOn: Binding(
                 get: { app.settings.pointerMode == .detach || app.settings.inputDevice == .external },
                 set: { app.settings.pointerMode = $0 ? .detach : .freeze }
             ))
             .toggleStyle(TwoDotToggleStyle())
             .disabled(app.settings.inputDevice == .external)
             .opacity(app.settings.inputDevice == .external ? 0.35 : 1)
+            .help("An: Nur das gespielte Trackpad wird gesperrt, braucht die Erlaubnis „Bedienungshilfen“. Aus: Der Zeiger wird festgehalten.")
 
-            Text("An: Das gespielte Trackpad bewegt den Mauszeiger nicht mehr, eine Maus bleibt frei. macOS braucht dafür die Erlaubnis „Bedienungshilfen“. Aus: Der Zeiger wird festgehalten.")
-                .font(TextStyle.caption)
-                .foregroundColor(Theme.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
+            // Fixed widths, so the row looks the same with and without a shortcut.
+            HStack(spacing: Space.s) {
+                Text("Kürzel für Spielen")
+                    .font(TextStyle.label)
+                    .foregroundColor(Theme.textPrimary)
+                Spacer()
+                Button(action: { app.toggleHotKeyRecording() }) {
+                    Text(app.recordingHotKey ? "Taste drücken" : (app.hotKeyLabel.isEmpty ? "Festlegen" : app.hotKeyLabel))
+                        .frame(width: 96)
+                }
+                .buttonStyle(DeckButtonStyle(foreground: app.recordingHotKey ? Theme.accent : Theme.textPrimary,
+                                             border: app.recordingHotKey ? Theme.accent : Theme.stroke))
+                .help("Schaltet den Spielmodus ein und aus, auch wenn eine andere App vorn ist. Anklicken und die gewünschte Tastenkombination drücken.")
+                Button(action: { app.clearHotKey() }) {
+                    Image(systemName: "xmark")
+                        .frame(width: 16)
+                }
+                .buttonStyle(DeckButtonStyle())
+                .disabled(app.hotKeyLabel.isEmpty)
+                .help("Kürzel entfernen")
+            }
         }
+        // Looks for trackpads again whenever the choice changes, so no extra button is needed.
+        .onChange(of: app.settings.inputDevice) { _ in app.rescanDevices() }
     }
 
     // MARK: Capture
