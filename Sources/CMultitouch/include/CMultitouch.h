@@ -30,4 +30,8 @@ int32_t TDMultitouchDeviceIsBuiltIn(int32_t device);
 /// Returns 0 on success, negative when the device has no actuator or it could not be opened.
 int32_t TDHapticActuate(int32_t device, int32_t pattern);
 
+/// Switches the trackpad's own click feedback (click and force click) on or off.
+/// Returns the number of trackpads that accepted the change, 0 when the system offers no way to do it.
+int32_t TDHapticSetSystemClicks(int32_t enabled);
+
 #endif

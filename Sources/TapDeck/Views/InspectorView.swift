@@ -166,6 +166,12 @@ struct InspectorView: View {
                 }
             }
 
+            Toggle("Systemklick im Spielmodus stumm", isOn: $app.settings.muteSystemClicks)
+                .toggleStyle(.switch)
+                .font(TextStyle.body)
+                .foregroundColor(Theme.textPrimary)
+                .help("Schaltet die beiden Klickstufen des Trackpads ab, solange gespielt wird. Beim Beenden kommen sie zurück.")
+
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack {
                     Text("Letzter Anschlag")

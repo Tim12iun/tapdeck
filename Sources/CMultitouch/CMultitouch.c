@@ -42,6 +42,8 @@ static CFTypeRef (*sActuatorCreate)(uint64_t);
 static int (*sActuatorOpen)(CFTypeRef);
 static int (*sActuatorClose)(CFTypeRef);
 static int (*sActuatorActuate)(CFTypeRef, int32_t, uint32_t, float, float);
+static int (*sActuatorSetSystem)(CFTypeRef, bool);
+static int (*sActuatorSetFirmware)(CFTypeRef, bool);
 static CFTypeRef sActuators[TD_MAX_DEVICES];
 
 static CFArrayRef sDeviceList = NULL;
@@ -93,6 +95,8 @@ int32_t TDMultitouchStart(TDFrameCallback callback, void *context) {
     sActuatorOpen = dlsym(lib, "MTActuatorOpen");
     sActuatorClose = dlsym(lib, "MTActuatorClose");
     sActuatorActuate = dlsym(lib, "MTActuatorActuate");
+    sActuatorSetSystem = dlsym(lib, "MTActuatorSetSystemActuationsEnabled");
+    sActuatorSetFirmware = dlsym(lib, "MTActuatorSetFirmwareClicks");
     if (!sCreateList || !sRegister || !sDeviceStart) return -2;
 
     CFArrayRef list = sCreateList();
@@ -133,6 +137,8 @@ void TDMultitouchStop(void) {
         if (sUnregister) sUnregister(sDevices[i], frameCallback);
         if (sDeviceStop) sDeviceStop(sDevices[i]);
         if (sActuators[i]) {
+            if (sActuatorSetSystem) sActuatorSetSystem(sActuators[i], true);
+            if (sActuatorSetFirmware) sActuatorSetFirmware(sActuators[i], true);
             if (sActuatorClose) sActuatorClose(sActuators[i]);
             CFRelease(sActuators[i]);
             sActuators[i] = NULL;
@@ -153,4 +159,16 @@ int32_t TDMultitouchDeviceIsBuiltIn(int32_t device) {
 int32_t TDHapticActuate(int32_t device, int32_t pattern) {
     if (device < 0 || device >= sDeviceCount || !sActuators[device] || !sActuatorActuate) return -1;
     return sActuatorActuate(sActuators[device], pattern, 0, 0.0f, 2.0f) == 0 ? 0 : -2;
+}
+
+int32_t TDHapticSetSystemClicks(int32_t enabled) {
+    int32_t changed = 0;
+    for (int32_t i = 0; i < sDeviceCount; i++) {
+        if (!sActuators[i]) continue;
+        bool ok = false;
+        if (sActuatorSetSystem && sActuatorSetSystem(sActuators[i], enabled != 0) == 0) ok = true;
+        if (sActuatorSetFirmware && sActuatorSetFirmware(sActuators[i], enabled != 0) == 0) ok = true;
+        if (ok) changed++;
+    }
+    return changed;
 }

@@ -42,6 +42,7 @@ final class AppState: ObservableObject {
     private let engine: TouchEngine
     private var keyMonitor: Any?
     private let seizer = PointerSeizer()
+    private var clicksMuted = false
     private var statsTimer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var toastToken = 0
@@ -332,6 +333,10 @@ final class AppState: ObservableObject {
             showToast("Kein Trackpad gefunden")
             return
         }
+        if settings.muteSystemClicks {
+            clicksMuted = engine.setSystemClicks(enabled: false)
+            if !clicksMuted { showToast("Der Systemklick ließ sich nicht abschalten") }
+        }
         if settings.inputDevice == .external {
             if seizer.seize() {
                 // The external trackpad no longer moves the pointer; everything else keeps working.
@@ -359,6 +364,10 @@ final class AppState: ObservableObject {
         guard armed else { return }
         armed = false
         engine.setArmed(false)
+        if clicksMuted {
+            _ = engine.setSystemClicks(enabled: true)
+            clicksMuted = false
+        }
         if pointerFree {
             pointerFree = false
             seizer.release()

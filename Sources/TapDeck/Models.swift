@@ -225,6 +225,8 @@ struct AppSettings: Codable, Equatable {
     var visualizer: Bool = false
     var inputDevice: InputDevice = .all
     var haptics: HapticMode = .off
+    /// Silences the trackpad's own click feedback while playing.
+    var muteSystemClicks: Bool = false
 }
 
 struct NoteSpan: Codable, Equatable {

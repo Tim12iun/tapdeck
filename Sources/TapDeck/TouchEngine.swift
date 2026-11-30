@@ -171,6 +171,11 @@ final class TouchEngine {
         midi.send([0xB0 | channel, UInt8(cc), UInt8(current >= 0 ? current : 64)])
     }
 
+    /// Turns the trackpad's own click feedback on or off. Returns false when no trackpad accepted it.
+    func setSystemClicks(enabled: Bool) -> Bool {
+        TDHapticSetSystemClicks(enabled ? 1 : 0) > 0
+    }
+
     /// Fires the haptic motor of every trackpad once. Returns false when none responded.
     func testHaptic(pattern: Int32) -> Bool {
         lock.lock()
