@@ -19,7 +19,7 @@ cp "$BIN" "$APP/Contents/MacOS/TapDeck"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 if [[ -n "${TAPDECK_VERSION:-}" ]]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $TAPDECK_VERSION" "$APP/Contents/Info.plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $TAPDECK_VERSION" "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TAPDECK_BUILD:-$TAPDECK_VERSION}" "$APP/Contents/Info.plist"
 fi
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 

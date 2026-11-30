@@ -9,6 +9,7 @@ final class AppState: ObservableObject {
     @Published var settings: AppSettings {
         didSet {
             guard settings != oldValue else { return }
+            recordUndo(from: oldValue)
             persist()
             pushConfig()
             if settings.pinned != oldValue.pinned { applyPin() }
@@ -43,6 +44,18 @@ final class AppState: ObservableObject {
     private var keyMonitor: Any?
     private let seizer = PointerSeizer()
     private var clicksMuted = false
+
+    /// Earlier and later states of the two pad layouts, for ⌘Z and ⇧⌘Z.
+    private struct LayoutState: Equatable {
+        var pads: PadLayout
+        var drums: PadLayout
+    }
+    private var undoStack: [LayoutState] = []
+    private var redoStack: [LayoutState] = []
+    private var restoringLayout = false
+    private var lastUndoRecord: Double = 0
+    @Published var canUndo = false
+    @Published var canRedo = false
     private var statsTimer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var toastToken = 0
@@ -181,6 +194,46 @@ final class AppState: ObservableObject {
         if let data = try? JSONEncoder().encode(settings) {
             UserDefaults.standard.set(data, forKey: AppState.settingsKey)
         }
+    }
+
+    // MARK: - Undo
+
+    private func recordUndo(from old: AppSettings) {
+        guard !restoringLayout else { return }
+        guard old.padLayout != settings.padLayout || old.drumLayout != settings.drumLayout else { return }
+        // A burst of changes, like typing a name or holding a stepper, counts as one step.
+        let now = CACurrentMediaTime()
+        let burst = now - lastUndoRecord < 0.6 && !undoStack.isEmpty
+        lastUndoRecord = now
+        if !burst {
+            undoStack.append(LayoutState(pads: old.padLayout, drums: old.drumLayout))
+            if undoStack.count > 100 { undoStack.removeFirst() }
+        }
+        redoStack.removeAll()
+        canUndo = true
+        canRedo = false
+    }
+
+    private func restore(_ state: LayoutState) {
+        restoringLayout = true
+        settings.padLayout = state.pads
+        settings.drumLayout = state.drums
+        restoringLayout = false
+        lastUndoRecord = 0
+        canUndo = !undoStack.isEmpty
+        canRedo = !redoStack.isEmpty
+    }
+
+    func undo() {
+        guard !armed, let previous = undoStack.popLast() else { return }
+        redoStack.append(LayoutState(pads: settings.padLayout, drums: settings.drumLayout))
+        restore(previous)
+    }
+
+    func redo() {
+        guard !armed, let next = redoStack.popLast() else { return }
+        undoStack.append(LayoutState(pads: settings.padLayout, drums: settings.drumLayout))
+        restore(next)
     }
 
     // MARK: - Editing

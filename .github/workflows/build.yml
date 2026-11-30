@@ -13,6 +13,7 @@ jobs:
     runs-on: macos-latest
     env:
       TAPDECK_VERSION: 0.1.${{ github.run_number }}
+      TAPDECK_BUILD: ${{ github.run_number }}
       TAPDECK_UNIVERSAL: "1"
     steps:
       - uses: actions/checkout@v4

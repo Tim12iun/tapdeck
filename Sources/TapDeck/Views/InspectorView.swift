@@ -2,6 +2,7 @@ import SwiftUI
 
 struct InspectorView: View {
     @EnvironmentObject var app: AppState
+    @EnvironmentObject var updater: Updater
     @State private var pickerBank: Int? = nil
 
     var body: some View {
@@ -24,6 +25,14 @@ struct InspectorView: View {
                 }
             }
             .padding(Space.m)
+
+            Text("VERSION \(updater.currentVersion)  ·  BUILD \(updater.currentBuild)")
+                .font(TextStyle.caption)
+                .kerning(0.6)
+                .foregroundColor(Theme.textTertiary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Space.l)
+                .padding(.bottom, Space.m)
         }
         .background(Theme.surface)
         .disabled(app.armed)
@@ -132,11 +141,10 @@ struct InspectorView: View {
     private var velocitySection: some View {
         InspectorSection(title: "Anschlag", expandedByDefault: false) {
             Toggle("Anschlagstärke messen", isOn: app.velocityBinding(\.dynamic))
-                .toggleStyle(.switch)
-                .font(TextStyle.body)
-                .foregroundColor(Theme.textPrimary)
+                .toggleStyle(TwoDotToggleStyle())
 
-            if app.velocity.dynamic {
+            // Both groups stay in place; the one that does not apply is greyed out.
+            Group {
                 SliderRow(label: "Empfindlichkeit", value: app.velocityBinding(\.sensitivity), range: 0.4...2.5,
                           display: String(format: "%.1f×", app.velocity.sensitivity))
                 SliderRow(label: "Kurve", value: app.velocityBinding(\.curve), range: 0.4...2.5,
@@ -147,10 +155,14 @@ struct InspectorView: View {
                           display: "\(app.velocity.maxVelocity)")
                 SliderRow(label: "Messzeit", value: app.velocityBinding(\.senseMs), range: 0...20,
                           display: String(format: "%.0f ms", app.velocity.senseMs))
-            } else {
-                SliderRow(label: "Feste Velocity", value: intBinding(\.fixed), range: 1...127,
-                          display: "\(app.velocity.fixed)")
             }
+            .disabled(!app.velocity.dynamic)
+            .opacity(app.velocity.dynamic ? 1 : 0.35)
+
+            SliderRow(label: "Feste Velocity", value: intBinding(\.fixed), range: 1...127,
+                      display: "\(app.velocity.fixed)")
+                .disabled(app.velocity.dynamic)
+                .opacity(app.velocity.dynamic ? 0.35 : 1)
 
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack {
@@ -161,6 +173,7 @@ struct InspectorView: View {
                     Text("\(app.lastVelocity)")
                         .font(TextStyle.number)
                         .foregroundColor(Theme.textPrimary)
+                        .frame(width: 32, alignment: .trailing)
                 }
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
@@ -195,29 +208,28 @@ struct InspectorView: View {
                         .buttonStyle(DeckButtonStyle())
                 }
             }
-            if app.settings.haptics != .off {
-                InspectorRow(label: "Auslösen") {
-                    Picker("Auslösen", selection: $app.settings.hapticTrigger) {
-                        ForEach(HapticTrigger.allCases) { trigger in
-                            Text(trigger.title).tag(trigger)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .fixedSize()
+
+            Group {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text("Auslösen")
+                        .font(TextStyle.body)
+                        .foregroundColor(Theme.textSecondary)
+                    SegmentPicker(options: HapticTrigger.allCases.map { (value: $0, title: $0.short) },
+                                  selection: $app.settings.hapticTrigger)
                 }
-                if app.settings.hapticTrigger == .pressure {
-                    SliderRow(label: "Druckschwelle", value: $app.settings.hapticThreshold, range: 0.05...1,
-                              display: String(format: "%.0f %%", app.settings.hapticThreshold * 100))
-                }
+                SliderRow(label: "Druckschwelle", value: $app.settings.hapticThreshold, range: 0.05...1,
+                          display: String(format: "%.0f %%", app.settings.hapticThreshold * 100))
+                    .disabled(app.settings.hapticTrigger != .pressure)
+                    .opacity(app.settings.hapticTrigger == .pressure ? 1 : 0.35)
             }
+            .disabled(app.settings.haptics == .off)
+            .opacity(app.settings.haptics == .off ? 0.35 : 1)
+
             Text(app.hapticSummary)
                 .font(TextStyle.caption)
                 .foregroundColor(Theme.textTertiary)
             Toggle("Systemklick im Spielmodus stumm", isOn: $app.settings.muteSystemClicks)
-                .toggleStyle(.switch)
-                .font(TextStyle.body)
-                .foregroundColor(Theme.textPrimary)
+                .toggleStyle(TwoDotToggleStyle())
                 .help("Schaltet die beiden Klickstufen des Trackpads ab, solange gespielt wird. Beim Beenden kommen sie zurück.")
         }
     }
@@ -243,9 +255,7 @@ struct InspectorView: View {
             }
             if app.settings.mode != .fx {
                 Toggle("Druck als Aftertouch senden", isOn: $app.settings.aftertouch)
-                    .toggleStyle(.switch)
-                    .font(TextStyle.body)
-                    .foregroundColor(Theme.textPrimary)
+                    .toggleStyle(TwoDotToggleStyle())
             }
         }
     }
@@ -254,13 +264,8 @@ struct InspectorView: View {
 
     private var inputSection: some View {
         InspectorSection(title: "Eingabegerät", expandedByDefault: false) {
-            Picker("Eingabegerät", selection: $app.settings.inputDevice) {
-                ForEach(InputDevice.allCases) { device in
-                    Text(device.title).tag(device)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
+            SegmentPicker(options: InputDevice.allCases.map { (value: $0, title: $0.short) },
+                          selection: $app.settings.inputDevice)
 
             HStack {
                 Text(app.deviceSummary)
@@ -271,21 +276,18 @@ struct InspectorView: View {
                     .buttonStyle(DeckButtonStyle())
             }
 
-            Picker("Zeiger im Spielmodus", selection: $app.settings.pointerMode) {
-                ForEach(PointerMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
+            Toggle("Im Spielmodus nur das Trackpad sperren", isOn: Binding(
+                get: { app.settings.pointerMode == .detach || app.settings.inputDevice == .external },
+                set: { app.settings.pointerMode = $0 ? .detach : .freeze }
+            ))
+            .toggleStyle(TwoDotToggleStyle())
             .disabled(app.settings.inputDevice == .external)
+            .opacity(app.settings.inputDevice == .external ? 0.35 : 1)
 
-            if app.settings.pointerMode == .detach || app.settings.inputDevice == .external {
-                Text("Im Spielmodus bewegt das gespielte Trackpad den Mauszeiger nicht mehr. Eine Maus oder das andere Trackpad bleibt normal benutzbar. macOS fragt dafür einmal nach der Erlaubnis „Eingabeüberwachung“.")
-                    .font(TextStyle.caption)
-                    .foregroundColor(Theme.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text("An: Das gespielte Trackpad bewegt den Mauszeiger nicht mehr, eine Maus bleibt frei. macOS fragt einmal nach „Eingabeüberwachung“. Aus: Der Zeiger wird festgehalten.")
+                .font(TextStyle.caption)
+                .foregroundColor(Theme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -311,9 +313,7 @@ struct InspectorView: View {
     private var fxOptionsSection: some View {
         InspectorSection(title: "Verhalten", expandedByDefault: false) {
             Toggle("X und Y beim Loslassen halten", isOn: $app.settings.fx.hold)
-                .toggleStyle(.switch)
-                .font(TextStyle.body)
-                .foregroundColor(Theme.textPrimary)
+                .toggleStyle(TwoDotToggleStyle())
             SliderRow(label: "Druck-Empfindlichkeit", value: $app.settings.fx.sensitivity, range: 0.4...2.5,
                       display: String(format: "%.1f×", app.settings.fx.sensitivity))
             Text("Zuweisen in Ableton: MIDI-Map einschalten (⌘M), Parameter anklicken, hier bei der gewünschten Quelle „Senden“ drücken.")
@@ -345,9 +345,10 @@ struct InspectorSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: { expanded.toggle() }) {
                 HStack {
-                    Text(title)
-                        .font(TextStyle.label)
-                        .foregroundColor(Theme.textPrimary)
+                    Text(title.uppercased())
+                        .font(TextStyle.section)
+                        .kerning(0.8)
+                        .foregroundColor(Theme.textSecondary)
                     Spacer()
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
@@ -367,8 +368,7 @@ struct InspectorSection<Content: View>: View {
                 .padding(.bottom, Space.m)
             }
         }
-        .background(RoundedRectangle(cornerRadius: Radius.m).fill(Theme.background.opacity(0.6)))
-        .overlay(RoundedRectangle(cornerRadius: Radius.m).stroke(Theme.stroke, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Radius.m).fill(Theme.raised.opacity(0.55)))
     }
 }
 
@@ -465,9 +465,7 @@ struct NotePicker: View {
             }
 
             Toggle("Danach zum nächsten Pad springen", isOn: $app.autoAdvance)
-                .toggleStyle(.checkbox)
-                .font(TextStyle.caption)
-                .foregroundColor(Theme.textSecondary)
+                .toggleStyle(TwoDotToggleStyle())
         }
     }
 
@@ -479,12 +477,12 @@ struct NotePicker: View {
             Button(action: { app.assign(note: note, to: index) }) {
                 Text(MIDINote.name(note))
                     .font(TextStyle.caption)
-                    .foregroundColor(isCurrent ? .black : (isUsed ? Theme.textPrimary : Theme.textSecondary))
+                    .foregroundColor(isCurrent ? Theme.accent : (isUsed ? Theme.textPrimary : Theme.textSecondary))
                     .frame(maxWidth: .infinity)
                     .frame(height: 28)
-                    .background(RoundedRectangle(cornerRadius: Radius.s).fill(isCurrent ? Theme.accent : Theme.raised))
+                    .background(RoundedRectangle(cornerRadius: Radius.s).fill(isCurrent ? Theme.raisedHigh : Theme.raised))
                     .overlay(RoundedRectangle(cornerRadius: Radius.s)
-                        .stroke(isUsed && !isCurrent ? Theme.accent.opacity(0.6) : Theme.stroke, lineWidth: 1))
+                        .stroke(isCurrent ? Theme.accent : (isUsed ? Theme.textSecondary : Color.clear), lineWidth: 1))
             }
             .buttonStyle(.plain)
             .help(isUsed && !isCurrent ? "Diese Note liegt schon auf einem anderen Pad" : "Ausgewähltes Pad auf diese Note legen")
