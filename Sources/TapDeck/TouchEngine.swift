@@ -13,6 +13,8 @@ struct EngineConfig {
     var mode: PlayMode
     var input: InputDevice
     var haptics: HapticMode
+    var hapticTrigger: HapticTrigger
+    var hapticThreshold: Double
     var fx: FXSettings
     var layout: PadLayout
     var velocity: VelocitySettings
@@ -43,6 +45,8 @@ final class TouchEngine {
         var fired: Bool
         var velocity: Int
         var lastPressure: Int
+        /// The pressure tick was given and waits for the finger to ease off before it can repeat.
+        var pressureTicked: Bool = false
     }
 
     // Raw sensor ranges. Contact size is roughly 0...1 for a fingertip, pressure rises once you push into the glass.
@@ -264,7 +268,7 @@ final class TouchEngine {
         a.fired = true
         lastVelocity = a.velocity
         midi.noteOn(a.note, velocity: a.velocity, channel: a.channel)
-        if let pattern = config.haptics.pattern(velocity: a.velocity) {
+        if config.hapticTrigger == .hit, let pattern = config.haptics.pattern(velocity: a.velocity) {
             _ = TDHapticActuate(Int32(device), pattern)
         }
         if let phrase = capture.noteOn(note: a.note, velocity: a.velocity, time: now) {
@@ -333,7 +337,19 @@ final class TouchEngine {
                     if (now - a.startTime) * 1000 >= velocitySettings.senseMs {
                         fire(&a, device: device, now: now, finished: &finished)
                     }
-                } else if config.aftertouch {
+                }
+                if a.fired && config.hapticTrigger == .pressure {
+                    let level = Double(touch.pressure) / TouchEngine.pressureFull
+                    if !a.pressureTicked && level >= config.hapticThreshold {
+                        a.pressureTicked = true
+                        if let pattern = config.haptics.pattern(velocity: a.velocity) {
+                            _ = TDHapticActuate(Int32(device), pattern)
+                        }
+                    } else if a.pressureTicked && level < config.hapticThreshold * 0.6 {
+                        a.pressureTicked = false
+                    }
+                }
+                if a.fired && config.aftertouch {
                     let p = Int(min(1, max(0, Double(touch.pressure) / TouchEngine.pressureFull)) * 127)
                     if abs(p - a.lastPressure) >= 2 {
                         a.lastPressure = p
@@ -363,6 +379,9 @@ final class TouchEngine {
             }
             midi.noteOff(a.note, channel: a.channel)
             capture.noteOff(note: a.note, time: now)
+            if config.hapticTrigger == .release, let pattern = config.haptics.pattern(velocity: a.velocity) {
+                _ = TDHapticActuate(Int32(device), pattern)
+            }
         }
 
         var hits: [Int: Int] = [:]

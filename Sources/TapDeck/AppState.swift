@@ -159,6 +159,8 @@ final class AppState: ObservableObject {
             mode: s.mode,
             input: s.inputDevice,
             haptics: s.haptics,
+            hapticTrigger: s.hapticTrigger,
+            hapticThreshold: s.hapticThreshold,
             fx: s.fx,
             layout: s.mode == .drums ? s.drumLayout : s.padLayout,
             velocity: s.mode == .drums ? s.drumVelocity : s.padVelocity,

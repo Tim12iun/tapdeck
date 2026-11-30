@@ -17,6 +17,7 @@ struct InspectorView: View {
                     padSection
                     layoutSection
                     velocitySection
+                    hapticSection
                     outputSection
                     captureSection
                     inputSection
@@ -151,27 +152,6 @@ struct InspectorView: View {
                           display: "\(app.velocity.fixed)")
             }
 
-            InspectorRow(label: "Haptik beim Anschlag") {
-                HStack(spacing: Space.xs) {
-                    Picker("Haptik", selection: $app.settings.haptics) {
-                        ForEach(HapticMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .fixedSize()
-                    Button("Testen") { app.testHaptic() }
-                        .buttonStyle(DeckButtonStyle())
-                }
-            }
-
-            Toggle("Systemklick im Spielmodus stumm", isOn: $app.settings.muteSystemClicks)
-                .toggleStyle(.switch)
-                .font(TextStyle.body)
-                .foregroundColor(Theme.textPrimary)
-                .help("Schaltet die beiden Klickstufen des Trackpads ab, solange gespielt wird. Beim Beenden kommen sie zurück.")
-
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack {
                     Text("Letzter Anschlag")
@@ -194,6 +174,48 @@ struct InspectorView: View {
                     .font(TextStyle.caption)
                     .foregroundColor(Theme.textTertiary)
             }
+        }
+    }
+
+    // MARK: Haptics
+
+    private var hapticSection: some View {
+        InspectorSection(title: "Haptik") {
+            InspectorRow(label: "Tick") {
+                HStack(spacing: Space.xs) {
+                    Picker("Tick", selection: $app.settings.haptics) {
+                        ForEach(HapticMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                    Button("Testen") { app.testHaptic() }
+                        .buttonStyle(DeckButtonStyle())
+                }
+            }
+            if app.settings.haptics != .off {
+                InspectorRow(label: "Auslösen") {
+                    Picker("Auslösen", selection: $app.settings.hapticTrigger) {
+                        ForEach(HapticTrigger.allCases) { trigger in
+                            Text(trigger.title).tag(trigger)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                }
+                if app.settings.hapticTrigger == .pressure {
+                    SliderRow(label: "Druckschwelle", value: $app.settings.hapticThreshold, range: 0.05...1,
+                              display: String(format: "%.0f %%", app.settings.hapticThreshold * 100))
+                }
+            }
+            Toggle("Systemklick im Spielmodus stumm", isOn: $app.settings.muteSystemClicks)
+                .toggleStyle(.switch)
+                .font(TextStyle.body)
+                .foregroundColor(Theme.textPrimary)
+                .help("Schaltet die beiden Klickstufen des Trackpads ab, solange gespielt wird. Beim Beenden kommen sie zurück.")
         }
     }
 

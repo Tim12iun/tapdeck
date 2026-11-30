@@ -176,6 +176,23 @@ enum HapticMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// The moment the haptic tick is felt.
+enum HapticTrigger: String, Codable, CaseIterable, Identifiable {
+    case hit
+    case pressure
+    case release
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .hit: return "Beim Aufsetzen"
+        case .pressure: return "Ab einer Druckschwelle"
+        case .release: return "Beim Loslassen"
+        }
+    }
+}
+
 /// What happens to the mouse pointer while playing.
 enum PointerMode: String, Codable, CaseIterable, Identifiable {
     /// The pointer stays where it is; nothing can move it.
@@ -242,6 +259,9 @@ struct AppSettings: Codable, Equatable {
     var visualizer: Bool = false
     var inputDevice: InputDevice = .all
     var haptics: HapticMode = .off
+    var hapticTrigger: HapticTrigger = .hit
+    /// 0...1 of full pressure, used when the tick is triggered by pressure.
+    var hapticThreshold: Double = 0.3
     var pointerMode: PointerMode = .freeze
     /// Silences the trackpad's own click feedback while playing.
     var muteSystemClicks: Bool = false
