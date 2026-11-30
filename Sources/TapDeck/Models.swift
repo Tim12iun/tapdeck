@@ -132,6 +132,77 @@ struct PadLayout: Codable, Equatable {
         return true
     }
 
+    static let minW = 2.0 / Double(stepsX)
+    static let minH = 2.0 / Double(stepsY)
+
+    /// The layout with pad `index` at the given place. Pads it would cover give way: each is cut back on
+    /// the side that leaves it the most room. nil when a covered pad cannot get any smaller.
+    func placing(_ index: Int, x: Double, y: Double, w: Double, h: Double) -> PadLayout? {
+        let e = 0.0005
+        guard pads.indices.contains(index), w > e, h > e, x >= -e, y >= -e, x + w <= 1 + e, y + h <= 1 + e else { return nil }
+        var result = self
+        result.pads[index].x = x
+        result.pads[index].y = y
+        result.pads[index].w = w
+        result.pads[index].h = h
+        for i in pads.indices where i != index {
+            let p = pads[i]
+            guard x < p.x + p.w - e && p.x < x + w - e && y < p.y + p.h - e && p.y < y + h - e else { continue }
+            // What is left of the covered pad on each side: (x, y, w, h).
+            let options: [(Double, Double, Double, Double)] = [
+                (p.x, p.y, x - p.x, p.h),
+                (x + w, p.y, p.x + p.w - (x + w), p.h),
+                (p.x, p.y, p.w, y - p.y),
+                (p.x, y + h, p.w, p.y + p.h - (y + h)),
+            ]
+            let usable = options.filter { $0.2 >= PadLayout.minW - e && $0.3 >= PadLayout.minH - e }
+            guard let best = usable.max(by: { $0.2 * $0.3 < $1.2 * $1.3 }) else { return nil }
+            result.pads[i].x = best.0
+            result.pads[i].y = best.1
+            result.pads[i].w = best.2
+            result.pads[i].h = best.3
+        }
+        return result
+    }
+
+    /// Joins the given pads into one that spans all of them. It keeps the note and name of the first.
+    /// nil when another pad lies in between and cannot give way.
+    func merging(_ indices: Set<Int>) -> PadLayout? {
+        let chosen = indices.filter { pads.indices.contains($0) }.sorted()
+        guard chosen.count >= 2, let keep = chosen.first else { return nil }
+        let x0 = chosen.map { pads[$0].x }.min() ?? 0
+        let y0 = chosen.map { pads[$0].y }.min() ?? 0
+        let x1 = chosen.map { pads[$0].x + pads[$0].w }.max() ?? 1
+        let y1 = chosen.map { pads[$0].y + pads[$0].h }.max() ?? 1
+        var reduced = self
+        for i in chosen.dropFirst().reversed() { reduced.pads.remove(at: i) }
+        for i in reduced.pads.indices { reduced.pads[i].id = i }
+        return reduced.placing(keep, x: x0, y: y0, w: x1 - x0, h: y1 - y0)
+    }
+
+    /// Cuts a pad into two halves along its longer side. Returns the index of the new half.
+    mutating func splitPad(_ index: Int, aspect: Double) -> Int? {
+        guard pads.indices.contains(index) else { return nil }
+        let p = pads[index]
+        let note = MIDINote.clamp((pads.map { $0.note }.max() ?? 35) + 1)
+        var half = Pad(id: pads.count, note: note, label: "", colorIndex: p.colorIndex, x: p.x, y: p.y, w: p.w, h: p.h)
+        if p.w * aspect >= p.h {
+            let mid = ((p.x + p.w / 2) * Double(PadLayout.stepsX)).rounded() / Double(PadLayout.stepsX)
+            guard mid - p.x >= PadLayout.minW - 0.0005, p.x + p.w - mid >= PadLayout.minW - 0.0005 else { return nil }
+            pads[index].w = mid - p.x
+            half.x = mid
+            half.w = p.x + p.w - mid
+        } else {
+            let mid = ((p.y + p.h / 2) * Double(PadLayout.stepsY)).rounded() / Double(PadLayout.stepsY)
+            guard mid - p.y >= PadLayout.minH - 0.0005, p.y + p.h - mid >= PadLayout.minH - 0.0005 else { return nil }
+            pads[index].h = mid - p.y
+            half.y = mid
+            half.h = p.y + p.h - mid
+        }
+        pads.append(half)
+        return pads.count - 1
+    }
+
     /// Adds a pad in the first free spot, looking from the top left. Returns its index, nil when the trackpad is full.
     mutating func addPad() -> Int? {
         let sx = 1 / Double(PadLayout.stepsX)
