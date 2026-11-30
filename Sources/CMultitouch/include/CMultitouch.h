@@ -1,0 +1,26 @@
+#ifndef CMULTITOUCH_H
+#define CMULTITOUCH_H
+
+#include <stdint.h>
+
+/// One finger on a trackpad, reduced to what the app needs.
+typedef struct {
+    int32_t identifier; ///< stable per finger while it stays on the surface
+    int32_t state;      ///< 1 not tracking, 2 hovering, 3 making contact, 4 touching, 5 breaking, 6 lingering, 7 leaving
+    float x;            ///< 0...1, left to right
+    float y;            ///< 0...1, bottom to top
+    float size;         ///< contact size (capacitance total), roughly 0...1.5
+    float pressure;     ///< Force Touch pressure, 0 when not pressing
+    float majorAxis;
+    float minorAxis;
+} TDTouch;
+
+/// Called once per sensor frame, on a background thread owned by the system.
+/// `touches` is always a valid pointer, `count` may be 0 (all fingers lifted).
+typedef void (*TDFrameCallback)(const TDTouch *touches, int32_t count, int32_t device, void *context);
+
+/// Starts listening on every multitouch device. Returns the number of devices, or a negative error code.
+int32_t TDMultitouchStart(TDFrameCallback callback, void *context);
+void TDMultitouchStop(void);
+
+#endif

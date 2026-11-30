@@ -1,0 +1,36 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    env:
+      TAPDECK_VERSION: 0.1.${{ github.run_number }}
+      TAPDECK_UNIVERSAL: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build app
+        run: ./scripts/build.sh
+
+      - name: Package
+        run: ditto -c -k --keepParent build/TapDeck.app TapDeck.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TapDeck
+          path: TapDeck.zip
+
+      # Every push to main becomes a release. The app looks at the latest release to update itself.
+      - name: Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$TAPDECK_VERSION" TapDeck.zip --title "TapDeck $TAPDECK_VERSION" --generate-notes

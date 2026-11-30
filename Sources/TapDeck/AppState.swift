@@ -1,0 +1,416 @@
+import AppKit
+import Combine
+import QuartzCore
+import SwiftUI
+
+final class AppState: ObservableObject {
+    static let portName = "TapDeck"
+
+    @Published var settings: AppSettings {
+        didSet {
+            guard settings != oldValue else { return }
+            persist()
+            pushConfig()
+            if settings.pinned != oldValue.pinned { applyPin() }
+        }
+    }
+    @Published var selectedPad: Int? = 0
+    @Published var armed = false
+    @Published var dots: [TouchDot] = []
+    @Published var hits: [Int: Int] = [:]
+    @Published var rawSize: Double = 0
+    @Published var rawPressure: Double = 0
+    @Published var lastVelocity: Int = 0
+    @Published var fxValues: [Int] = []
+    @Published var takes: [Take] = []
+    @Published var isRecording = false
+    @Published var bufferCount = 0
+    @Published var bufferSeconds: Double = 0
+    @Published var touchAvailable = false
+    @Published var midiAvailable = false
+    @Published var toast: String?
+    /// After assigning a note in the picker, jump to the next pad.
+    @Published var autoAdvance = true
+
+    private let midi: MIDIOutput
+    private let capture: CaptureBuffer
+    private let engine: TouchEngine
+    private var keyMonitor: Any?
+    private var statsTimer: Timer?
+    private var observers: [NSObjectProtocol] = []
+    private var toastToken = 0
+
+    private static let settingsKey = "settings.v1"
+    private static let maxTakes = 10
+
+    init() {
+        var loaded = AppSettings()
+        if let data = UserDefaults.standard.data(forKey: AppState.settingsKey),
+           let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
+            loaded = decoded
+        }
+        settings = loaded
+
+        let midiOutput = MIDIOutput(name: AppState.portName)
+        let captureBuffer = CaptureBuffer()
+        captureBuffer.pauseSeconds = loaded.pauseSeconds
+        midi = midiOutput
+        capture = captureBuffer
+        engine = TouchEngine(midi: midiOutput, capture: captureBuffer, config: AppState.makeConfig(loaded))
+
+        midiAvailable = midi.isReady
+        engine.onSnapshot = { [weak self] snapshot in
+            guard let self = self else { return }
+            self.dots = snapshot.dots
+            self.hits = snapshot.hits
+            self.lastVelocity = snapshot.lastVelocity
+            if snapshot.fx != self.fxValues { self.fxValues = snapshot.fx }
+            if !snapshot.dots.isEmpty {
+                self.rawSize = snapshot.rawSize
+                self.rawPressure = snapshot.rawPressure
+            }
+        }
+        engine.onPhraseFinished = { [weak self] notes in
+            self?.addTake(notes, isAuto: true)
+        }
+        touchAvailable = engine.start()
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self = self, self.armed else { return event }
+            switch event.keyCode {
+            case 53: // Esc
+                self.disarm()
+                return nil
+            case 49: // Space
+                self.captureNow()
+                return nil
+            case 15: // R
+                self.toggleRecording()
+                return nil
+            case 9: // V
+                self.settings.visualizer.toggle()
+                return nil
+            default:
+                return event
+            }
+        }
+
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            let stats = self.capture.stats(now: CACurrentMediaTime())
+            if stats.count != self.bufferCount { self.bufferCount = stats.count }
+            if abs(stats.seconds - self.bufferSeconds) > 0.05 { self.bufferSeconds = stats.seconds }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        statsTimer = timer
+
+        // Never leave the pointer frozen when the app loses focus or quits.
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.disarm()
+        })
+        observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.applyPin()
+        })
+        observers.append(center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.disarm()
+        })
+    }
+
+    // MARK: - Mode dependent settings
+
+    var layout: PadLayout {
+        get { settings.mode == .drums ? settings.drumLayout : settings.padLayout }
+        set {
+            if settings.mode == .drums { settings.drumLayout = newValue } else { settings.padLayout = newValue }
+        }
+    }
+
+    var velocity: VelocitySettings {
+        get { settings.mode == .drums ? settings.drumVelocity : settings.padVelocity }
+        set {
+            if settings.mode == .drums { settings.drumVelocity = newValue } else { settings.padVelocity = newValue }
+        }
+    }
+
+    func velocityBinding<T>(_ keyPath: WritableKeyPath<VelocitySettings, T>) -> Binding<T> {
+        Binding(
+            get: { self.velocity[keyPath: keyPath] },
+            set: { newValue in
+                var v = self.velocity
+                v[keyPath: keyPath] = newValue
+                self.velocity = v
+            }
+        )
+    }
+
+    private static func makeConfig(_ s: AppSettings) -> EngineConfig {
+        EngineConfig(
+            mode: s.mode,
+            fx: s.fx,
+            layout: s.mode == .drums ? s.drumLayout : s.padLayout,
+            velocity: s.mode == .drums ? s.drumVelocity : s.padVelocity,
+            channel: s.channel,
+            aftertouch: s.aftertouch
+        )
+    }
+
+    private func pushConfig() {
+        engine.setConfig(AppState.makeConfig(settings))
+        capture.pauseSeconds = settings.pauseSeconds
+        if let selected = selectedPad, selected >= layout.pads.count {
+            selectedPad = layout.pads.isEmpty ? nil : 0
+        }
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(settings) {
+            UserDefaults.standard.set(data, forKey: AppState.settingsKey)
+        }
+    }
+
+    // MARK: - Editing
+
+    func select(_ index: Int) {
+        guard layout.pads.indices.contains(index) else { return }
+        selectedPad = index
+        engine.audition(note: layout.pads[index].note)
+    }
+
+    func updatePad(_ index: Int, _ change: (inout Pad) -> Void) {
+        var l = layout
+        guard l.pads.indices.contains(index) else { return }
+        change(&l.pads[index])
+        l.pads[index].note = MIDINote.clamp(l.pads[index].note)
+        layout = l
+    }
+
+    func setNote(_ index: Int, to note: Int) {
+        guard layout.pads.indices.contains(index) else { return }
+        let clamped = MIDINote.clamp(note)
+        updatePad(index) { $0.note = clamped }
+        engine.audition(note: clamped)
+    }
+
+    func swapPads(_ a: Int, _ b: Int) {
+        var l = layout
+        l.swap(a, b)
+        layout = l
+        selectedPad = b
+    }
+
+    func resize(rows: Int, cols: Int) {
+        var l = layout
+        l.resize(rows: rows, cols: cols)
+        layout = l
+    }
+
+    func fillChromatic() {
+        var l = layout
+        l.fillChromatic(from: l.pads.first?.note ?? 36)
+        layout = l
+    }
+
+    func applyPreset(_ preset: PadLayout) {
+        layout = preset
+        selectedPad = 0
+    }
+
+    /// Assigns a note from the picker to a pad and moves on to the next pad, in Drum Rack order.
+    func assign(note: Int, to index: Int) {
+        setNote(index, to: note)
+        let count = layout.pads.count
+        if autoAdvance, count > 1 {
+            selectedPad = (index + 1) % count
+        }
+    }
+
+    /// Plays every pad once, bottom-left to top-right, so the matching Drum Rack pads light up in the DAW.
+    func playAllPads() {
+        let pads = layout.pads
+        for (i, pad) in pads.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28 * Double(i)) { [weak self] in
+                guard let self = self, !self.armed else { return }
+                self.selectedPad = i
+                self.engine.audition(note: pad.note)
+            }
+        }
+    }
+
+    func sendTestNote() {
+        let index = selectedPad ?? 0
+        let note = layout.pads.indices.contains(index) ? layout.pads[index].note : 36
+        engine.audition(note: note)
+    }
+
+    // MARK: - Modulation
+
+    /// What the liquid visualisation uses for colors: the pads, or one plain field in modulation mode.
+    var visualLayout: PadLayout {
+        settings.mode == .fx ? PadLayout(rows: 1, cols: 1, pads: [Pad(id: 0, note: 0, label: "", colorIndex: 4)]) : layout
+    }
+
+    func fxController(_ source: Int) -> Int {
+        settings.fx.cc.indices.contains(source) ? settings.fx.cc[source] : -1
+    }
+
+    func stepFXController(_ source: Int, by delta: Int) {
+        guard settings.fx.cc.indices.contains(source) else { return }
+        settings.fx.cc[source] = min(127, max(-1, settings.fx.cc[source] + delta))
+    }
+
+    /// Sends only this controller, for the DAW's MIDI learn.
+    func learn(_ source: Int) {
+        engine.sendLearn(source: source)
+        showToast("\(FXSettings.sourceNames[min(5, max(0, source))]) gesendet")
+    }
+
+    // MARK: - Window
+
+    /// Pinned: the window floats above other apps, on every desktop and next to full-screen apps.
+    func applyPin() {
+        for window in NSApp.windows where window.canBecomeMain {
+            window.level = settings.pinned ? .floating : .normal
+            if settings.pinned {
+                window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
+            } else {
+                window.collectionBehavior.remove([.canJoinAllSpaces, .fullScreenAuxiliary])
+            }
+        }
+    }
+
+    // MARK: - Play mode
+
+    func toggleArmed() {
+        if armed { disarm() } else { arm() }
+    }
+
+    func arm() {
+        guard !armed else { return }
+        guard touchAvailable else {
+            showToast("Kein Trackpad gefunden")
+            return
+        }
+        // Park the pointer on the pad surface and freeze it there, so drumming doesn't click around.
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow, let screen = NSScreen.screens.first {
+            let frame = window.frame
+            let x = frame.minX + (frame.width - 300) / 2
+            let y = screen.frame.height - frame.midY
+            CGWarpMouseCursorPosition(CGPoint(x: x, y: y))
+        }
+        CGAssociateMouseAndMouseCursorPosition(0)
+        NSCursor.hide()
+        armed = true
+        engine.setArmed(true)
+    }
+
+    func disarm() {
+        guard armed else { return }
+        armed = false
+        engine.setArmed(false)
+        CGAssociateMouseAndMouseCursorPosition(1)
+        NSCursor.unhide()
+    }
+
+    // MARK: - Capture and recording
+
+    func captureNow() {
+        if isRecording {
+            toggleRecording()
+            return
+        }
+        if let notes = capture.flush(now: CACurrentMediaTime()) {
+            addTake(notes, isAuto: false)
+            showToast("Take gesichert")
+        } else if let index = takes.firstIndex(where: { $0.isAuto }) {
+            // Nothing new in the buffer, but the last phrase was kept automatically: promote it.
+            takes[index].isAuto = false
+            showToast("Letzte Phrase gesichert")
+        } else {
+            showToast("Noch nichts gespielt")
+        }
+    }
+
+    func toggleRecording() {
+        let now = CACurrentMediaTime()
+        if isRecording {
+            isRecording = false
+            if let notes = capture.setRecording(false, now: now) {
+                addTake(notes, isAuto: false)
+                showToast("Aufnahme gesichert")
+            } else {
+                showToast("Aufnahme war leer")
+            }
+        } else {
+            isRecording = true
+            if let previous = capture.setRecording(true, now: now) {
+                addTake(previous, isAuto: true)
+            }
+        }
+    }
+
+    func removeTake(_ take: Take) {
+        takes.removeAll { $0.id == take.id }
+        if let url = take.fileURL {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    func reveal(_ take: Take) {
+        if let url = take.fileURL {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
+    private func addTake(_ notes: [NoteSpan], isAuto: Bool) {
+        // Automatic takes of one or two stray notes are noise, not phrases.
+        if isAuto && notes.count < 3 { return }
+        var take = Take(date: Date(), notes: notes, bpm: settings.bpm, isAuto: isAuto, fileURL: nil)
+        take.fileURL = writeFile(for: take)
+        takes.insert(take, at: 0)
+
+        // Keep the list short. Automatic takes go first, and their files with them.
+        while takes.count > AppState.maxTakes {
+            let index = takes.lastIndex(where: { $0.isAuto }) ?? (takes.count - 1)
+            let removed = takes.remove(at: index)
+            if removed.isAuto, let url = removed.fileURL {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    private func writeFile(for take: Take) -> URL? {
+        let fm = FileManager.default
+        guard let music = fm.urls(for: .musicDirectory, in: .userDomainMask).first else { return nil }
+        let folder = music.appendingPathComponent("TapDeck", isDirectory: true)
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
+            let base = "TapDeck \(formatter.string(from: take.date))"
+            var url = folder.appendingPathComponent(base + ".mid")
+            var counter = 2
+            while fm.fileExists(atPath: url.path) {
+                url = folder.appendingPathComponent("\(base) \(counter).mid")
+                counter += 1
+            }
+            let data = MIDIFileWriter.data(notes: take.notes, bpm: take.bpm, name: base)
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            showToast("Datei konnte nicht gespeichert werden")
+            return nil
+        }
+    }
+
+    func showToast(_ text: String) {
+        toastToken += 1
+        let token = toastToken
+        toast = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+            guard let self = self, self.toastToken == token else { return }
+            self.toast = nil
+        }
+    }
+}
