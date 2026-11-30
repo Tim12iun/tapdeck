@@ -246,8 +246,17 @@ struct InspectorView: View {
                     .buttonStyle(DeckButtonStyle())
             }
 
-            if app.settings.inputDevice == .external {
-                Text("Im Spielmodus wird das externe Trackpad vom Mauszeiger abgekoppelt, das Trackpad des Macs bleibt normal benutzbar. macOS fragt dafür einmal nach der Erlaubnis „Eingabeüberwachung“.")
+            Picker("Zeiger im Spielmodus", selection: $app.settings.pointerMode) {
+                ForEach(PointerMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .disabled(app.settings.inputDevice == .external)
+
+            if app.settings.pointerMode == .detach || app.settings.inputDevice == .external {
+                Text("Im Spielmodus bewegt das gespielte Trackpad den Mauszeiger nicht mehr. Eine Maus oder das andere Trackpad bleibt normal benutzbar. macOS fragt dafür einmal nach der Erlaubnis „Eingabeüberwachung“.")
                     .font(TextStyle.caption)
                     .foregroundColor(Theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)

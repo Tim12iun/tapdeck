@@ -176,6 +176,23 @@ enum HapticMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// What happens to the mouse pointer while playing.
+enum PointerMode: String, Codable, CaseIterable, Identifiable {
+    /// The pointer stays where it is; nothing can move it.
+    case freeze
+    /// Only the played trackpad stops moving the pointer; a mouse keeps working.
+    case detach
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .freeze: return "Zeiger festhalten"
+        case .detach: return "Nur Trackpad sperren, Maus bleibt frei"
+        }
+    }
+}
+
 /// Which trackpads TapDeck listens to.
 enum InputDevice: String, Codable, CaseIterable, Identifiable {
     case all
@@ -225,6 +242,7 @@ struct AppSettings: Codable, Equatable {
     var visualizer: Bool = false
     var inputDevice: InputDevice = .all
     var haptics: HapticMode = .off
+    var pointerMode: PointerMode = .freeze
     /// Silences the trackpad's own click feedback while playing.
     var muteSystemClicks: Bool = false
 }

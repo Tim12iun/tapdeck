@@ -59,7 +59,7 @@ struct PadSurfaceView: View {
 
     private var hint: String {
         if app.armed && app.pointerFree {
-            return "Externes Trackpad spielt  ·  der Mauszeiger bleibt frei  ·  Beenden über den Knopf oben rechts"
+            return "Trackpad ist zum Spielen gesperrt  ·  der Mauszeiger bleibt frei  ·  Beenden über den Knopf oben rechts oder Esc"
         }
         if app.armed {
             return "Esc beendet  ·  Leertaste sichert einen Take  ·  R Aufnahme  ·  V Visualisierung"

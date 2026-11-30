@@ -337,15 +337,19 @@ final class AppState: ObservableObject {
             clicksMuted = engine.setSystemClicks(enabled: false)
             if !clicksMuted { showToast("Der Systemklick ließ sich nicht abschalten") }
         }
-        if settings.inputDevice == .external {
-            if seizer.seize() {
-                // The external trackpad no longer moves the pointer; everything else keeps working.
+        if settings.pointerMode == .detach || settings.inputDevice == .external {
+            switch seizer.seize(target: settings.inputDevice) {
+            case .seized:
+                // The played trackpad no longer moves the pointer; mouse and keyboard keep working.
                 pointerFree = true
                 armed = true
                 engine.setArmed(true)
                 return
+            case .noOtherPointer:
+                showToast("Keine Maus gefunden, Zeiger wird festgehalten")
+            case .failed:
+                showToast("Trackpad ließ sich nicht sperren, Zeiger wird festgehalten")
             }
-            showToast("Externes Trackpad ließ sich nicht abkoppeln, Zeiger wird festgehalten")
         }
         // Park the pointer on the pad surface and freeze it there, so drumming doesn't click around.
         if let window = NSApp.keyWindow ?? NSApp.mainWindow, let screen = NSScreen.screens.first {
