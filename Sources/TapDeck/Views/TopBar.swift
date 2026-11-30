@@ -23,7 +23,8 @@ struct TopBar: View {
 
             Spacer()
 
-            StatusPill(text: statusText, color: app.midiAvailable && app.touchAvailable ? Theme.ok : Theme.warning)
+            StatusPill(text: statusText, color: app.midiAvailable && app.touchAvailable && app.sensorSeen ? Theme.ok : Theme.warning)
+                .help("MIDI-Port „\(AppState.portName)“. Der Punkt wird grün, sobald das Trackpad eine Berührung gemeldet hat.")
 
             if case .available(let version, _) = updater.state {
                 Button(action: { updater.install() }) {
@@ -83,7 +84,7 @@ struct TopBar: View {
     private var statusText: String {
         if !app.midiAvailable { return "MIDI-Port nicht verfügbar" }
         if !app.touchAvailable { return "Kein Trackpad gefunden" }
-        return "Bereit  ·  MIDI-Port „\(AppState.portName)“"
+        return app.sensorSeen ? "Bereit" : "Trackpad antippen zum Testen"
     }
 }
 

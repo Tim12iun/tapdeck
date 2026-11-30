@@ -27,6 +27,8 @@ final class AppState: ObservableObject {
     @Published var bufferCount = 0
     @Published var bufferSeconds: Double = 0
     @Published var touchAvailable = false
+    /// true once the trackpad has actually delivered a touch.
+    @Published var sensorSeen = false
     @Published var midiAvailable = false
     @Published var toast: String?
     /// After assigning a note in the picker, jump to the next pad.
@@ -66,6 +68,7 @@ final class AppState: ObservableObject {
             self.lastVelocity = snapshot.lastVelocity
             if snapshot.fx != self.fxValues { self.fxValues = snapshot.fx }
             if !snapshot.dots.isEmpty {
+                if !self.sensorSeen { self.sensorSeen = true }
                 self.rawSize = snapshot.rawSize
                 self.rawPressure = snapshot.rawPressure
             }

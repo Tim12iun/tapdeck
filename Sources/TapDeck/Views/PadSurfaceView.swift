@@ -62,9 +62,9 @@ struct PadSurfaceView: View {
             return "Esc beendet  ·  Leertaste sichert einen Take  ·  R Aufnahme  ·  V Visualisierung"
         }
         if app.settings.mode == .fx {
-            return "Bis zu zwei Finger steuern je X, Y und Druck  ·  ⌘↩ zum Spielen"
+            return "Noten und Controller werden erst nach „Spielen“ (⌘↩) gesendet  ·  bis zu zwei Finger steuern X, Y und Druck"
         }
-        return "Pad anklicken zum Auswählen und Vorhören  ·  Pads ziehen, um sie zu tauschen  ·  ⌘↩ zum Spielen"
+        return "Noten werden erst nach „Spielen“ (⌘↩) gesendet  ·  Pad anklicken zum Vorhören  ·  Pads ziehen zum Tauschen"
     }
 
     private var grid: some View {

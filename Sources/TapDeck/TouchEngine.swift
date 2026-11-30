@@ -221,7 +221,21 @@ final class TouchEngine {
 
         lock.lock()
         guard armed else {
+            // Not playing: no MIDI, but still show the fingers so it is obvious the trackpad is being read.
+            var preview: [TouchDot] = []
+            var size = 0.0
+            var pressure = 0.0
+            for touch in touches where touch.state == 3 || touch.state == 4 {
+                size = max(size, Double(touch.size))
+                pressure = max(pressure, Double(touch.pressure))
+                preview.append(TouchDot(id: device * 1000 + Int(touch.identifier), x: Double(touch.x), y: Double(touch.y),
+                                        strength: strength(of: touch, sensitivity: config.velocity.sensitivity)))
+            }
+            pending = Snapshot(dots: preview, hits: [:], rawSize: size, rawPressure: pressure, lastVelocity: lastVelocity, fx: fxValues)
+            let schedulePreview = !deliveryScheduled
+            if schedulePreview { deliveryScheduled = true }
             lock.unlock()
+            if schedulePreview { scheduleDelivery() }
             return
         }
 
